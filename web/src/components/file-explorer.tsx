@@ -19,7 +19,7 @@ const VideoPreview = lazy(() => import('@/components/video-preview').then(module
 type Entry = { name: string; directory: boolean; size: number; modified: string }
 type Item = Entry & { path: string }
 type ActionResult = { completed: string[]; failed: Record<string, string> }
-type FileAction = 'rename' | 'delete' | 'mkdir' | 'move'
+type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux'
 const moveType = 'application/x-patool-move'
 const currentFolder = () => {
   const path = new URLSearchParams(location.search).get('folder')
@@ -197,6 +197,17 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     } catch (e) { setActionError(e instanceof Error ? e.message : 'Operasi gagal.') }
     finally { setBusy(false) }
   }
+  async function repairPreview(path: string) {
+    setBusy(true); setActionError(''); setStatusMessage('Membuat salinan preview…')
+    try {
+      const result = await fileAction('remux', [path])
+      setActionError(failureMessage(result))
+      setStatusMessage(result.completed.length ? `Salinan preview siap: ${result.completed[0].split('/').pop()}` : '')
+      if (result.completed.length) setRevision(value => value + 1)
+    } catch (e) {
+      setStatusMessage(''); setActionError(e instanceof Error ? e.message : 'Salinan preview gagal dibuat.')
+    } finally { setBusy(false) }
+  }
   function cut() {
     const paths = topLevelPaths(selected)
     if (!paths.length || busy) return
@@ -288,6 +299,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'kiyo'; navigate(url) }}><HugeiconsIcon icon={Video01Icon} size={16} />Kiyo / LTX</ContextMenu.Item>}
         {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'compress'; navigate(url) }}><HugeiconsIcon icon={Layers01Icon} size={16} />Compress</ContextMenu.Item>}
         {chosen.length === 1 && videoType(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('video')}><HugeiconsIcon icon={PlayIcon} size={16} />Play video</ContextMenu.Item>}
+        {chosen.length === 1 && /\.mp4$/i.test(chosen[0].name) && <ContextMenu.Item disabled={busy} onSelect={() => void repairPreview(chosen[0].path)}><HugeiconsIcon icon={Video01Icon} size={16} />Buat salinan preview</ContextMenu.Item>}
           </ContextMenu.SubContent></ContextMenu.Portal>
         </ContextMenu.Sub>}
         {chosen.length === 1 && /\.(srt|vtt)$/i.test(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Buka subtitle</ContextMenu.Item>}

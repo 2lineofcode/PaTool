@@ -8,10 +8,66 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRemuxPreview(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "clip.mp4")
+	if output, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=32x32:d=0.2", "-c:v", "mpeg4", input).CombinedOutput(); err != nil {
+		t.Fatalf("generate MP4: %v: %s", err, output)
+	}
+	original, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remux := func(name string) actionResult {
+		payload, err := json.Marshal(map[string]any{"action": "remux", "paths": []string{name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", "/api/files/action", bytes.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		fileActionHandler(dir)(w, r)
+		var result actionResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != 200 || err != nil {
+			t.Fatalf("remux HTTP %d: %s", w.Code, w.Body)
+		}
+		return result
+	}
+	if result := remux("clip.mp4"); len(result.Completed) != 1 || result.Completed[0] != "clip-preview.mp4" {
+		t.Fatalf("remux failed: %+v", result)
+	}
+	preview, err := os.ReadFile(filepath.Join(dir, "clip-preview.mp4"))
+	moov, mdat := bytes.Index(preview, []byte("moov")), bytes.Index(preview, []byte("mdat"))
+	if err != nil || moov < 0 || mdat <= moov {
+		t.Fatalf("preview missing fast-start metadata: %v", err)
+	}
+	if result := remux("clip.mp4"); len(result.Completed) != 0 || result.Failed["clip.mp4"] != "Nama tersebut sudah digunakan." {
+		t.Fatalf("destination conflict not reported: %+v", result)
+	}
+	if current, err := os.ReadFile(input); err != nil || !bytes.Equal(current, original) {
+		t.Fatalf("source changed: %v", err)
+	}
+	cover := filepath.Join(dir, "cover.mp4")
+	if output, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=32x32", "-frames:v", "1", "-c:v", "mjpeg", "-disposition:v", "attached_pic", cover).CombinedOutput(); err != nil {
+		t.Fatalf("generate MP4 with only cover art: %v: %s", err, output)
+	}
+	if result := remux("cover.mp4"); len(result.Completed) != 0 || result.Failed["cover.mp4"] == "" {
+		t.Fatalf("cover art accepted as video: %+v", result)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("failed remux left a file: %v, %v", entries, err)
+	}
+}
 
 func TestFileActionsAndArchive(t *testing.T) {
 	dir := t.TempDir()
