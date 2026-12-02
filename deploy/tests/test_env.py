@@ -37,25 +37,14 @@ class EnvTests(unittest.TestCase):
             'whisper': {'/root/.cache': 'whisper-cache'},
             'kiyo-worker': {'/data': 'kiyo', '/weights': 'kiyo-weights'},
             'kiyo': {'/data': 'kiyo', '/weights': 'kiyo-weights'},
-            'translate': {'/home/libretranslate/.local': 'translate-models'},
+            'translate': {'/models': 'hy-mt2'},
         }
         for service, paths in cache_mounts.items():
             mounts = {mount['target']: mount for mount in config['services'][service]['volumes']}
             for target, directory in paths.items():
                 self.assertEqual(mounts[target]['type'], 'bind', (service, target))
                 self.assertEqual(mounts[target]['source'], str(ROOT / '.appdata' / directory))
-
-    def test_legacy_translate_volume_still_works_without_new_env_key(self):
-        env = self.clean_environment()
-        env.update(TRANSLATE_MODELS_VOLUME='legacy-models', TRANSLATE_MODELS_EXTERNAL='true')
-        result = self.compose(env, '/dev/null')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        config = json.loads(result.stdout)
-        mount, = config['services']['translate']['volumes']
-        self.assertEqual(mount['type'], 'volume')
-        self.assertEqual(mount['source'], 'translate-models')
-        self.assertEqual(config['volumes']['translate-models']['name'], 'legacy-models')
-        self.assertTrue(config['volumes']['translate-models']['external'])
+        self.assertTrue(config['services']['translate']['volumes'][0]['read_only'])
 
     def test_patool_host_port_defaults_to_8080_and_can_be_overridden(self):
         for override, published in [({}, '8080'), ({'PATOOL_PORT': '18080'}, '18080')]:
@@ -75,6 +64,20 @@ class EnvTests(unittest.TestCase):
                 result = self.compose(env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_download_mounts(json.loads(result.stdout), expected)
+
+    def test_whisper_model_can_reuse_a_cached_variant(self):
+        env = self.clean_environment() | {'ASR_MODEL': 'large-v3'}
+        result = self.compose(env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        whisper = json.loads(result.stdout)['services']['whisper']
+        self.assertEqual(whisper['environment']['ASR_MODEL'], 'large-v3')
+
+    def test_browser_can_use_a_host_apparmor_profile(self):
+        env = self.clean_environment() | {'BROWSER_APPARMOR_PROFILE': 'patool-browser'}
+        result = self.compose(env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        browser = json.loads(result.stdout)['services']['browser']
+        self.assertIn('apparmor=patool-browser', browser['security_opt'])
 
     def assert_download_mounts(self, config, expected):
         media_mounts = {

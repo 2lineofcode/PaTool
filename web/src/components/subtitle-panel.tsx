@@ -73,12 +73,12 @@ export function SubtitlePanel({ whisperLink }: { whisperLink: ReactNode }) {
       
       <label htmlFor="subtitle-source">Bahasa sumber</label><select id="subtitle-source" value={language} disabled={busy} onChange={event => { setLanguage(event.target.value); if (event.target.value !== 'ja' && mode === 'id') setMode('original') }}><option value="auto">Deteksi otomatis</option><option value="ja">Jepang</option><option value="en">English</option><option value="id">Indonesia</option></select>
       <label htmlFor="subtitle-language">Output SRT</label><select id="subtitle-language" value={mode} disabled={busy} onChange={event => setMode(event.target.value)}><option value="original">Bahasa asli</option><option value="en">English</option>{language === 'ja' && <option value="id">Indonesia · JP → ID</option>}</select>
-      {mode === 'id' && <p className="compress-hint">Whisper → English → LibreTranslate</p>}
+      {mode === 'id' && <p className="compress-hint">Whisper → Inggris → Hy-MT2</p>}
       <Button type="submit" disabled={!media || busy || running}>{busy ? 'Mengirim…' : running ? 'Sedang memproses…' : 'Buat subtitle'}</Button>
       <p className="compress-hint">Maks. 1 proses bersamaan. Tetap berjalan saat pindah halaman.</p>
       {error && <p className="destructive" role="alert">{error}</p>}
     </form>
-    <div className="compress-queue"><div className="compress-heading"><h2>Antrean &amp; hasil <span className="job-count">{jobs.length}</span></h2><span>Whisper · medium</span></div>{jobsError && <p className="destructive" role="alert">{jobsError}</p>}
+    <div className="compress-queue"><div className="compress-heading"><h2>Antrean &amp; hasil <span className="job-count">{jobs.length}</span></h2><span>Whisper</span></div>{jobsError && <p className="destructive" role="alert">{jobsError}</p>}
       <div className="compress-jobs" aria-label="Daftar subtitle">{jobs.map(job => <article className="compress-job" key={job.id} data-subtitle-id={job.id} data-state={job.status}>
         <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{subtitleJobStatus[job.status] ?? job.status}</Badge></div>
           <JobTiming job={job} />

@@ -7,6 +7,7 @@ services:
       dockerfile: deploy/patool/Dockerfile
     restart: unless-stopped
     gpus: all
+    networks: [default, translation]
     environment:
       NVIDIA_DRIVER_CAPABILITIES: utility
     working_dir: /app
@@ -32,7 +33,7 @@ services:
     restart: unless-stopped
     shm_size: 1gb
     security_opt:
-      - apparmor=unconfined
+      - apparmor=${BROWSER_APPARMOR_PROFILE:-unconfined}
       - seccomp=./browser/seccomp.json
     environment:
       USER_ID: "1000"
@@ -58,7 +59,7 @@ services:
       - "0.0.0.0:9000:9000"
     environment:
       ASR_ENGINE: faster_whisper
-      ASR_MODEL: medium
+      ASR_MODEL: ${ASR_MODEL:-medium}
       ASR_DEVICE: cuda
       ASR_QUANTIZATION: float16
       MODEL_IDLE_TIMEOUT: "300"
@@ -67,18 +68,44 @@ services:
     dns: [1.1.1.1, 8.8.8.8]
 
   translate:
-    image: libretranslate/libretranslate:latest
+    image: ghcr.io/ggml-org/llama.cpp@sha256:748b8561f64c23e7314af553d51d072831822e4856c75abac3647e5988fdb366
     restart: unless-stopped
-    group_add: ["1000"]
-    environment:
-      LT_LOAD_ONLY: en,id
+    user: "1000:1000"
+    gpus: all
+    networks: [translation]
+    command:
+      - --models-dir
+      - /models
+      - --models-max
+      - "1"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      # Let llama.cpp offload only what fits while Whisper and Kiyo share the GPU.
+      - --fit-target
+      - "4096"
+      - --ctx-size
+      - "4096"
+      - --parallel
+      - "1"
+      - --sleep-idle-seconds
+      - "60"
+      - --no-ui
+      - --cors-origins
+      - http://translate:5000
     volumes:
-      - ${TRANSLATE_MODELS_DIR:-translate-models}:/home/libretranslate/.local
-    dns: [1.1.1.1, 8.8.8.8]
+      - ../.appdata/hy-mt2:/models:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /models/Hy-MT2-7B-Q4_K_M.gguf && curl -fsS http://127.0.0.1:5000/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
 
   subtitles:
     build: ./subtitles
     restart: unless-stopped
+    networks: [default, translation]
     ports:
       - "0.0.0.0:9001:9001"
     depends_on:
@@ -147,9 +174,10 @@ services:
       - ${KIYO_WEIGHTS_DIR:-../.appdata/kiyo-weights}:/weights
       - ${DOWNLOADS_DIR:-../.appdata/downloads}:/downloads
 
+networks:
+  translation:
+    internal: true
+
 volumes:
   browser-config:
   ffmate-db:
-  translate-models:
-    name: ${TRANSLATE_MODELS_VOLUME:-patool_translate-models}
-    external: ${TRANSLATE_MODELS_EXTERNAL:-false}

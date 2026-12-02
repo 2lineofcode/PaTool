@@ -42,7 +42,7 @@ make prepare  # download/build seluruh image dan model terlebih dahulu
 make up
 ```
 
-`make prepare` dan `make up` membuat folder media, log, cache, dan model di bawah `.appdata` di root repo. Jalankan sebagai user UID/GID 1000 atau siapkan folder tersebut dengan owner 1000:1000 dan izin tulis grup pada `.appdata/translate-models`. Instalasi pertama membutuhkan internet untuk image, dependencies, dan model. Cache/model dipertahankan antar-restart. Buka dashboard melalui IP host dan port `PATOOL_PORT`. Untuk mengganti port pada instalasi aktif, edit `PATOOL_PORT` di `.env` lalu jalankan `make up SERVICE=patool`. Tombol aplikasi mengikuti hostname/protokol dashboard.
+`make prepare` dan `make up` membuat folder media, log, cache, dan model di bawah `.appdata` di root repo. Jalankan sebagai user UID/GID 1000 atau siapkan folder tersebut dengan owner 1000:1000. Instalasi pertama membutuhkan internet untuk image, dependencies, dan model. Cache/model dipertahankan antar-restart. Buka dashboard melalui IP host dan port `PATOOL_PORT`. Untuk mengganti port pada instalasi aktif, edit `PATOOL_PORT` di `.env` lalu jalankan `make up SERVICE=patool`. Tombol aplikasi mengikuti hostname/protokol dashboard.
 
 ```text
 deploy/
@@ -66,7 +66,7 @@ Setelah `.env` siap, cukup jalankan:
 make prepare
 ```
 
-Command ini menarik seluruh image upstream, termasuk Kiyo pada profile `tools`, membangun image custom, lalu mengunduh model Whisper `medium` sesuai konfigurasi service, LibreTranslate EN ↔ ID beserta sentence-boundary models, Kiyo v4 dan Kiyo LTX v1. Cache memakai mount/volume yang sama dengan aplikasi; model yang sudah lengkap dipakai ulang. Kegagalan download menghentikan command dan tidak dilaporkan sebagai sukses; jalankan lagi untuk melanjutkan melalui cache upstream.
+Command ini menarik seluruh image upstream, termasuk Kiyo pada profile `tools`, membangun image custom, lalu mengunduh model Whisper yang dipilih lewat `ASR_MODEL` di `.env` (default `medium`), Hy-MT2-7B Q4_K_M untuk Inggris → Indonesia, Kiyo v4 dan Kiyo LTX v1. Cache memakai mount/volume yang sama dengan aplikasi; model yang sudah lengkap dipakai ulang. Kegagalan download menghentikan command dan tidak dilaporkan sebagai sukses; jalankan lagi untuk melanjutkan melalui cache upstream.
 
 Tidak menjalankan web service, memproses video, atau me-restart container yang sedang aktif. Setelah selesai, `make up` menjalankan stack. `make prepare ENV_FILE=/path/to/.env` memakai konfigurasi lain. Pengunduhan Kiyo menyiapkan permission direktori workspace/model untuk UID/GID 1000 (tidak melakukan chown rekursif). Jika mengatur `DOWNLOADS_DIR` sendiri, siapkan foldernya agar bisa ditulis oleh UID 1000.
 
@@ -79,7 +79,7 @@ Butuh koneksi internet dan ruang disk puluhan GB: image Kiyo sendiri besar dan m
 | patool | Dashboard dan Files | `PATOOL_PORT` (default 8080) |
 | whisper | Whisper ASR GPU, `/docs` | 9000 |
 | subtitles | JP → ID, `/docs` | 9001 |
-| translate | LibreTranslate EN → ID | internal 5000 |
+| translate | Hy-MT2-7B EN → ID | internal 5000 |
 | ffmate | Video compress: web UI `/ui`, Swagger `/swagger/index.html` | 3001 |
 | kiyo-worker | Kukkiri API untuk Patool | internal 9010 |
 
@@ -95,19 +95,19 @@ FFmate terintegrasi pada halaman Compress dan context menu video di Files. Kiyo 
 - `make test`: validasi Compose, build dan tes frontend, tes Go dan vet. `make test-deploy`: validasi Compose saja.
 - Semua command menerima `ENV_FILE=/path/to/.env`.
 
-Instalasi baru menyimpan media di `.appdata/downloads`, cache Whisper di `.appdata/whisper-cache`, workspace dan model Kiyo di `.appdata/kiyo` dan `.appdata/kiyo-weights`, serta model LibreTranslate di `.appdata/translate-models`. Backup `.appdata`, `.env`, dan folder yang diatur terpisah. Volume Docker menyimpan profil Chromium dan database FFmate.
+Instalasi baru menyimpan media di `.appdata/downloads`, cache Whisper di `.appdata/whisper-cache`, workspace dan model Kiyo di `.appdata/kiyo` dan `.appdata/kiyo-weights`, serta model Hy-MT2 di `.appdata/hy-mt2`. Backup `.appdata`, `.env`, dan folder yang diatur terpisah. Volume Docker menyimpan profil Chromium dan database FFmate.
 
-Jika `TRANSLATE_MODELS_DIR` kosong atau absen, Compose memakai `TRANSLATE_MODELS_VOLUME`. Gunakan `TRANSLATE_MODELS_EXTERNAL=true` untuk volume yang sudah ada di luar stack. Untuk folder model kustom, beri akses tulis ke grup 1000. Sesuaikan path kustom di `.env` saat pindah mesin. Jangan commit `.env`.
+Untuk memperbarui instalasi LibreTranslate, jalankan `make translate-model`, lalu `make up SERVICE=subtitles` dan `make up SERVICE=patool`. Model lama tetap tersimpan. Unduhan Hy-MT2 sekitar 4,62 GB dan diverifikasi dengan SHA-256.
 
 Migrasi dari Compose terpisah membutuhkan container lama dihentikan/dihapus terlebih dahulu agar tidak berbenturan port. Hapus **container saja**, bukan volume atau direktori data. Compose lama di `/home/fulabs/apps/whisper-asr`; jangan menjalankannya bersamaan dengan stack baru.
 
-Whisper dan LibreTranslate memakai image upstream, sehingga tidak perlu Dockerfile pembungkus.
+Whisper dan server llama.cpp memakai image upstream.
 
 ## Subtitle di Patool
 
-Halaman Subtitle dan context menu **Buat subtitle** di Files menerima video/audio dalam Downloads. Pilih bahasa sumber Auto/Jepang/English/Indonesia dan output SRT bahasa asli atau English. Output Indonesia tersedia untuk sumber Jepang, memakai bridge JP → English (Whisper) → ID (LibreTranslate) yang sudah ada; kualitas terjemahan masih mengikuti LibreTranslate.
+Halaman Subtitle dan context menu **Buat subtitle** di Files menerima video/audio dalam Downloads. Pilih bahasa sumber Auto/Jepang/English/Indonesia dan output SRT bahasa asli atau English. Output Indonesia tersedia untuk sumber Jepang, memakai bridge JP → Inggris (Whisper) → Indonesia (Hy-MT2-7B). Hy-MT2 menerjemahkan hingga 20 baris sekaligus dan memakai dua baris sebelumnya sebagai konteks. Timestamp berasal dari Whisper. Saat memuat model, llama.cpp menargetkan sisa VRAM 4 GiB dan menaruh sebagian layer di RAM bila perlu. Terjemahan bisa lebih lambat saat GPU dipakai bersama. Hy-MT2 melepas model dari GPU setelah 60 detik idle.
 
-Patool mengirim file ke Whisper secara streaming multipart, tanpa menampung video di RAM dan tanpa tambahan engine/container. Satu job Patool aktif pada satu waktu. Job berjalan di background, tetap aktif saat browser ditutup/pindah halaman; polling status setiap 2 detik. UI menunjukkan progres pengiriman yang nyata, lalu status processing indeterminate karena API Whisper tidak memberi persentase inferensi. Tidak ada tombol cancel karena memutus HTTP belum tentu menghentikan inferensi GPU upstream. Model/runtime tetap mengikuti service Whisper yang terpasang (faster-whisper medium, CUDA float16).
+Patool mengirim file ke Whisper secara streaming multipart, tanpa menampung video di RAM dan tanpa tambahan engine/container. Satu job Patool aktif pada satu waktu. Job berjalan di background, tetap aktif saat browser ditutup/pindah halaman; polling status setiap 2 detik. UI menunjukkan progres pengiriman yang nyata, lalu status processing indeterminate karena API Whisper tidak memberi persentase inferensi. Tidak ada tombol cancel karena memutus HTTP belum tentu menghentikan inferensi GPU upstream. Service Whisper menjalankan model `ASR_MODEL` dengan faster-whisper pada CUDA float16.
 
 SRT UTF-8 maksimal 5 MiB disimpan di folder sumber dengan nama unik `subtitles-<bahasa>-<id>.srt`, memakai temp file + atomic rename tanpa overwrite. Hasil kosong (tidak ada ucapan), upstream gagal, atau SRT invalid ditampilkan sebagai error dan tidak dipublikasikan. Download SRT, Lihat SRT (viewer yang sudah ada), dan Buka folder tersedia setelah sukses. Input tetap utuh.
 
@@ -229,6 +229,13 @@ Image `jlesage/chromium` dipin digest; profil/login situs disimpan dalam volume 
 
 Seccomp berasal dari https://github.com/moby/profiles/blob/main/seccomp/default.json dengan tambahan `unshare`, `clone`, `setns`, `mount`, `umount2`, `pivot_root` untuk namespace sandbox Chromium dan bubblewrap loader GTK. `deploy/browser/params.sh` mengganti pemeriksaan PID-only image yang keliru membutuhkan SYS_ADMIN meskipun user namespaces tersedia. Chromium berjalan dengan sandbox, tanpa privileged/SYS_ADMIN, tanpa GPU. Deployment membutuhkan kernel yang mengizinkan unprivileged user namespaces. Web terminal/file manager dimatikan.  WebSocket yang sudah terhubung bertahan sampai koneksi ditutup; logout menutup iframe melalui AuthGate.
 
+Jika host Ubuntu 24.04 membatasi unprivileged user namespaces lewat AppArmor, pasang profil Browser di host dan atur `BROWSER_APPARMOR_PROFILE=patool-browser` di `.env` sebelum menjalankan `make up SERVICE=browser`.
+
+```sh
+sudo install -m 0644 deploy/browser/apparmor.profile /etc/apparmor.d/patool-browser
+sudo apparmor_parser -r /etc/apparmor.d/patool-browser
+```
+
 Jalankan `make up SERVICE=browser` untuk browser saja. Reverse proxy frontend mengikuti alamat LAN/Tailscale dashboard. Rujukan image: https://github.com/jlesage/docker-chromium.
 
 Browser memakai DNS `1.1.1.1` dan `1.0.0.1` (Docker meneruskannya lewat resolver internal `127.0.0.11`). Bridge noVNC menerima paste teks native Ctrl+V/Cmd+V tanpa navigator.clipboard, sehingga dapat bekerja di HTTP; input/textarea kontrol noVNC tetap memakai paste bawaannya. Sinkronisasi clipboard otomatis dua arah masih membutuhkan dukungan browser/secure context; untuk copy dari remote gunakan panel Clipboard bawaan. Image browser custom menambahkan `bridge.js` ke noVNC versi yang dipin.
@@ -238,4 +245,4 @@ Footer menampilkan throughput jaringan server (↓ terima/download, ↑ kirim/up
 
 Chromium memasang folder Downloads host di **dua path**: `/output` dan `/config/Downloads`. Extension yang menyimpan ke path lama `/config/Downloads` kini menulis ke folder host yang sama. File lama pada volume profil tetap tersimpan sebagai backup (tertutup bind mount); recovery membaca volume `browser-config` secara langsung, tanpa menimpa file yang sudah ada.
 
-Fix dialog Save GTK: Glycin memuat ikon SVG melalui bubblewrap; Docker AppArmor default memblokir mount pada namespace loader dan menyebabkan GTK assertion/SIGABRT. Hanya service browser memakai `apparmor=unconfined`; profil seccomp tetap dipakai, Chromium tetap memakai sandbox, tanpa privileged/SYS_ADMIN/cap_add. Host AppArmor tidak diubah dan container lain tetap memakai profilnya. Tambahan syscall mount/umount2/pivot_root diperlukan bubblewrap di user namespace; UID aplikasi tetap1000. Ini mengurangi lapisan AppArmor pada browser dan perlu ditinjau ulang bila image/host menyediakan profil khusus yang kompatibel. Uji regresi: native Save dialog, konfirmasi melalui remote desktop, file sintetis benar-benar muncul pada Downloads host, dan ID proses browser tidak berubah.
+Fix dialog Save GTK: Glycin memuat ikon SVG melalui bubblewrap; Docker AppArmor default memblokir mount pada namespace loader dan menyebabkan GTK assertion/SIGABRT. Service Browser memakai profil `BROWSER_APPARMOR_PROFILE` (default `unconfined`), dengan seccomp dan sandbox Chromium tetap aktif. Tambahan syscall mount/umount2/pivot_root diperlukan bubblewrap di user namespace; UID aplikasi tetap 1000. Uji regresi: native Save dialog, konfirmasi melalui remote desktop, file sintetis benar-benar muncul pada Downloads host, dan ID proses browser tidak berubah.

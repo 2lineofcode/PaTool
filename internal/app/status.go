@@ -28,7 +28,7 @@ var services = []service{
 	{ID: "browser", Name: "Chromium", Description: "Browser remote dengan extension.", Category: "Download", target: "http://browser:5800/"},
 	{ID: "whisper", Name: "Whisper ASR", Description: "Ubah audio dan video menjadi teks atau subtitle.", Category: "Audio", Port: 9000, Path: "/docs", target: "http://whisper:9000/docs"},
 	{ID: "subtitles", Name: "JP → ID", Description: "Audio Jepang menjadi subtitle bahasa Indonesia.", Category: "Subtitle", Port: 9001, Path: "/docs", target: "http://subtitles:9001/docs"},
-	{ID: "translate", Name: "LibreTranslate", Description: "Mesin penerjemah lokal untuk alur JP → ID.", Category: "Internal", Internal: true, target: "http://translate:5000/languages"},
+	{ID: "translate", Name: "Hy-MT2", Description: "Penerjemah lokal Inggris → Indonesia.", Category: "Internal", Internal: true, target: "http://translate:5000/health"},
 }
 
 var client = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}

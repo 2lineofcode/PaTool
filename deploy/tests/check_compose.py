@@ -17,6 +17,10 @@ services = config['services']
 assert set(services) == {'patool', 'whisper', 'translate', 'subtitles', 'kiyo', 'ffmate', 'kiyo-worker', 'browser'}
 assert not config['networks']['default'].get('external', False)
 assert not services['translate'].get('ports')
+assert services['translate']['gpus']
+assert '--n-gpu-layers' not in services['translate']['command']
+assert set(services['translate']['networks']) == {'translation'}
+assert config['networks']['translation']['internal']
 for name, service in services.items():
     for port in service.get('ports', []):
         assert port['host_ip'] == '0.0.0.0', (name, port)

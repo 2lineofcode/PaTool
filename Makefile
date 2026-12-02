@@ -4,9 +4,10 @@ ARGS ?= --help
 SERVICE ?=
 .DEFAULT_GOAL := help
 
-.PHONY: prepare help config appdata build up down restart logs ps test test-deploy kiyo kiyo-check
+.PHONY: prepare translate-model help config appdata build up down restart logs ps test test-deploy kiyo kiyo-check
 help:
 	@echo 'make prepare   Download seluruh image + model, tanpa menyalakan layanan'
+	@echo 'make translate-model  Download model terjemahan Hy-MT2 saja'
 	@echo 'make up        Build dan jalankan seluruh stack'
 	@echo 'make down      Stop stack; data dan volume tetap disimpan'
 	@echo 'make restart   Restart seluruh stack (SERVICE=patool untuk satu service)'
@@ -23,12 +24,13 @@ config:
 appdata:
 	mkdir -p -m 700 .appdata .appdata/job-logs .appdata/downloads
 	mkdir -p -m 700 .appdata/whisper-cache .appdata/kiyo .appdata/kiyo-weights
-	mkdir -p -m 2770 .appdata/translate-models
-prepare: config appdata
+	mkdir -p -m 700 .appdata/hy-mt2
+translate-model: appdata
+	sh deploy/models/translate.sh
+prepare: config translate-model
 	$(COMPOSE) --profile tools pull --ignore-buildable
 	$(COMPOSE) build --pull
 	$(COMPOSE) run --rm --no-deps -T --entrypoint /app/.venv/bin/python whisper - < deploy/models/whisper.py
-	$(COMPOSE) run --rm --no-deps -T --entrypoint /app/venv/bin/python translate - < deploy/models/translate.py
 	$(COMPOSE) run --rm --no-deps -T --user 0:0 --entrypoint sh kiyo -c 'mkdir -p /weights /data && chown 1000:1000 /weights /data'
 	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-v4
 	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-ltx-v1
