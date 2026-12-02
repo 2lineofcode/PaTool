@@ -1,0 +1,80 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+)
+
+type service struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Category    string `json:"category"`
+	Port        int    `json:"port"`
+	Path        string `json:"path"`
+	Internal    bool   `json:"internal"`
+	Online      bool   `json:"online"`
+	Latency     int64  `json:"latencyMs"`
+	target      string
+}
+
+var services = []service{
+	{ID: "kiyo", Name: "Kiyo / LTX", Description: "Kukkiri video worker.", Category: "Video", Internal: false, target: "http://kiyo-worker:9010/health"},
+	{ID: "ffmate", Name: "FFmate", Description: "Compress video dengan NVIDIA NVENC.", Category: "Video", Port: 3001, Path: "/ui/", target: "http://ffmate:3000/health"},
+	{ID: "browser", Name: "Chromium", Description: "Browser remote dengan extension.", Category: "Download", target: "http://browser:5800/"},
+	{ID: "whisper", Name: "Whisper ASR", Description: "Ubah audio dan video menjadi teks atau subtitle.", Category: "Audio", Port: 9000, Path: "/docs", target: "http://whisper:9000/docs"},
+	{ID: "subtitles", Name: "JP → ID", Description: "Audio Jepang menjadi subtitle bahasa Indonesia.", Category: "Subtitle", Port: 9001, Path: "/docs", target: "http://subtitles:9001/docs"},
+	{ID: "translate", Name: "LibreTranslate", Description: "Mesin penerjemah lokal untuk alur JP → ID.", Category: "Internal", Internal: true, target: "http://translate:5000/languages"},
+}
+
+var client = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+
+func probe(ctx context.Context, url string) (bool, int64) {
+	start := time.Now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false, 0
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return false, time.Since(start).Milliseconds()
+	}
+	defer res.Body.Close()
+	return res.StatusCode >= 200 && res.StatusCode < 400 || res.StatusCode == 401 || res.StatusCode == 403, time.Since(start).Milliseconds()
+}
+
+type snapshot struct {
+	Services  []service `json:"services"`
+	CheckedAt time.Time `json:"checkedAt"`
+}
+
+func statusHandler(items []service) http.HandlerFunc {
+	var mu sync.Mutex
+	var cached snapshot
+	return func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if time.Since(cached.CheckedAt) > 15*time.Second {
+			results := append([]service(nil), items...)
+			var wg sync.WaitGroup
+			for i := range results {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					results[i].Online, results[i].Latency = probe(r.Context(), results[i].target)
+				}(i)
+			}
+			wg.Wait()
+			cached = snapshot{results, time.Now().UTC()}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := json.NewEncoder(w).Encode(cached); err != nil {
+			log.Printf("status response: %v", err)
+		}
+	}
+}

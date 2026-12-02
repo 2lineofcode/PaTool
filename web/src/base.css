@@ -1,0 +1,6 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+a:active, button:active { opacity: .85; }
+html { scrollbar-color: var(--border) var(--background); }
+body { caret-color: var(--primary); }
+::selection { background: var(--primary); color: var(--primary-foreground); }

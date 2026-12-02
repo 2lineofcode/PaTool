@@ -1,0 +1,155 @@
+name: patool
+
+services:
+  patool:
+    build:
+      context: ..
+      dockerfile: deploy/patool/Dockerfile
+    restart: unless-stopped
+    gpus: all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: utility
+    working_dir: /app
+    volumes:
+      - ../.appdata:/app/.appdata
+      - ../.appdata/job-logs:/job-logs
+      - /proc/1/net/dev:/host/netdev:ro
+      - /proc/1/net/route:/host/netroute:ro
+      - /proc/stat:/host/stat:ro
+      - /proc/meminfo:/host/meminfo:ro
+      - ${DOWNLOADS_DIR:-../.appdata/downloads}:/host/disk:rw
+    ports:
+      - "0.0.0.0:${PATOOL_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  browser:
+    build: ./browser
+    dns: [1.1.1.1, 1.0.0.1]
+    restart: unless-stopped
+    shm_size: 1gb
+    security_opt:
+      - apparmor=unconfined
+      - seccomp=./browser/seccomp.json
+    environment:
+      USER_ID: "1000"
+      GROUP_ID: "1000"
+      TZ: Asia/Jakarta
+      KEEP_APP_RUNNING: "1"
+      DISPLAY_WIDTH: "1600"
+      DISPLAY_HEIGHT: "900"
+      WEB_AUDIO: "1"
+      WEB_FILE_MANAGER: "0"
+      WEB_TERMINAL: "0"
+    volumes:
+      - ./browser/params.sh:/etc/services.d/app/params:ro
+      - browser-config:/config
+      - ${DOWNLOADS_DIR:-../.appdata/downloads}:/output
+      - ${DOWNLOADS_DIR:-../.appdata/downloads}:/config/Downloads
+
+  whisper:
+    image: onerahmet/openai-whisper-asr-webservice:latest-gpu
+    restart: unless-stopped
+    gpus: all
+    ports:
+      - "0.0.0.0:9000:9000"
+    environment:
+      ASR_ENGINE: faster_whisper
+      ASR_MODEL: medium
+      ASR_DEVICE: cuda
+      ASR_QUANTIZATION: float16
+      MODEL_IDLE_TIMEOUT: "300"
+    volumes:
+      - ${WHISPER_CACHE_DIR:-../.appdata/whisper-cache}:/root/.cache
+    dns: [1.1.1.1, 8.8.8.8]
+
+  translate:
+    image: libretranslate/libretranslate:latest
+    restart: unless-stopped
+    group_add: ["1000"]
+    environment:
+      LT_LOAD_ONLY: en,id
+    volumes:
+      - ${TRANSLATE_MODELS_DIR:-translate-models}:/home/libretranslate/.local
+    dns: [1.1.1.1, 8.8.8.8]
+
+  subtitles:
+    build: ./subtitles
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:9001:9001"
+    depends_on:
+      - whisper
+      - translate
+
+  ffmate:
+    build: ./ffmate
+    restart: unless-stopped
+    user: "1000:1000"
+    gpus: all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      PORT: "3000"
+      DATABASE: /app/db/sqlite.db
+      MAX_CONCURRENT_TASKS: "1"
+      IDENTIFIER: patool
+    ports:
+      - "0.0.0.0:3001:3000"
+    volumes:
+      - ffmate-db:/app/db
+      - ../.appdata/job-logs:/job-logs
+      - ${DOWNLOADS_DIR:-../.appdata/downloads}:/downloads
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+  kiyo-worker:
+    build: ./kiyo
+    restart: unless-stopped
+    user: "1000:1000"
+    gpus: all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: all
+      KUKKIRI_WEIGHTS: /weights
+      KUKKIRI_LOW_RAM: "1"
+      KUKKIRI_LOG_DIR: /data/logs
+      HOME: /data
+    volumes:
+      - ${KIYO_DATA_DIR:-../.appdata/kiyo}:/data
+      - ${KIYO_WEIGHTS_DIR:-../.appdata/kiyo-weights}:/weights
+      - ${DOWNLOADS_DIR:-../.appdata/downloads}:/downloads
+    expose:
+      - "9010"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9010/health', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  kiyo:
+    image: ghcr.io/treehog2/kukkiri@sha256:641ea90c0914559008977c201bf04c57a69f650d2a1827b38f99bb4961aa2d52
+    profiles: [tools]
+    gpus: all
+    user: "1000:1000"
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: all
+      KUKKIRI_WEIGHTS: /weights
+      KUKKIRI_LOG_DIR: /data/logs
+      HOME: /data
+    volumes:
+      - ${KIYO_DATA_DIR:-../.appdata/kiyo}:/data
+      - ${KIYO_WEIGHTS_DIR:-../.appdata/kiyo-weights}:/weights
+      - ${DOWNLOADS_DIR:-../.appdata/downloads}:/downloads
+
+volumes:
+  browser-config:
+  ffmate-db:
+  translate-models:
+    name: ${TRANSLATE_MODELS_VOLUME:-patool_translate-models}
+    external: ${TRANSLATE_MODELS_EXTERNAL:-false}

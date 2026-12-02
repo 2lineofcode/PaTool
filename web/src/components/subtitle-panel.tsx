@@ -1,0 +1,103 @@
+import { useOutputConflict } from '@/components/use-output-conflict'
+import { JobMoreMenu } from '@/components/job-more-menu'
+import { SubtitleIcon } from '@hugeicons/core-free-icons'
+import { Badge } from '@/components/ui/badge'
+import { JobEmptyState } from '@/components/job-empty-state'
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Dialog } from 'radix-ui'
+import { MediaPicker } from '@/components/media-picker'
+import { Button } from '@/components/ui/button'
+import { SubtitleViewer } from '@/components/subtitle-viewer'
+import { isSubtitleMedia, subtitleJobStatus } from '@/lib/subtitle-jobs'
+import { downloadBytes } from '@/lib/downloads'
+
+import { JobTiming } from '@/components/job-timing'
+import type { JobTimes } from '@/components/job-timing'
+
+type Job = JobTimes & { id: string; input: string; language: string; mode: string; status: string; uploaded: number; size: number; output?: string; outputSize?: number; error?: string; hasLog?: boolean }
+const initialMedia = () => new URLSearchParams(location.search).get('media') ?? ''
+const parent = (path: string) => path.split('/').slice(0, -1).join('/')
+async function responseJSON<T>(response: Response): Promise<T> {
+  if (!response.ok) throw new Error((await response.text()).trim() || `Permintaan gagal (${response.status}).`)
+  return response.json()
+}
+export function SubtitlePanel({ whisperLink }: { whisperLink: ReactNode }) {
+  const outputConflict = useOutputConflict()
+  const [media, setMedia] = useState(initialMedia)
+  const [language, setLanguage] = useState('ja')
+  const [mode, setMode] = useState('en')
+  const [jobs, setJobs] = useState<Job[]>([])
+  const [deletedJobFiles, setDeletedJobFiles] = useState<Set<string>>(() => new Set())
+  const [jobsLoaded, setJobsLoaded] = useState(false)
+  const [jobsError, setJobsError] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [preview, setPreview] = useState<{ path: string; size: number } | null>(null)
+  const running = jobs.some(job => ['uploading', 'processing'].includes(job.status))
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: number
+    async function poll() {
+      try {
+        const result = await responseJSON<Job[]>(await fetch('/api/subtitles', { signal: controller.signal, cache: 'no-store' }))
+        if (!controller.signal.aborted) { setJobs(result); setJobsLoaded(true); setJobsError('') }
+      } catch (e) { if (!controller.signal.aborted) setJobsError(e instanceof Error ? e.message : 'Status tidak tersedia.') }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, 2000)
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [])
+  async function submit() {
+    setBusy(true); setError('')
+    try {
+      const job = await outputConflict.submit<Job>('/api/subtitles', { path: media, language, mode })
+      if (!job) return
+      setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
+    } catch (e) { setError(e instanceof Error ? e.message : 'Subtitle gagal dimulai.') }
+    finally { setBusy(false) }
+  }
+  async function remove(id: string) {
+    setBusy(true); setError('')
+    try {
+      await responseJSON(await fetch(`/api/subtitles/${id}/remove`, { method: 'POST' }))
+      setJobs(current => current.filter(job => job.id !== id))
+    } catch (e) { setError(e instanceof Error ? e.message : 'Riwayat gagal dihapus.'); throw e }
+    finally { setBusy(false) }
+  }
+
+  return <section className="compress-panel" aria-label="Whisper subtitle">
+    <form className="compress-form" onSubmit={event => { event.preventDefault(); void submit() }}>
+      <div className="compress-heading"><h2>Subtitle</h2>{whisperLink}</div>
+      <label htmlFor="subtitle-file">Video / audio</label><MediaPicker id="subtitle-file" value={media} disabled={busy} label="Pilih video / audio" accepts={isSubtitleMedia} onChoose={(path) => { setMedia(path) }} />
+      
+      <label htmlFor="subtitle-source">Bahasa sumber</label><select id="subtitle-source" value={language} disabled={busy} onChange={event => { setLanguage(event.target.value); if (event.target.value !== 'ja' && mode === 'id') setMode('original') }}><option value="auto">Deteksi otomatis</option><option value="ja">Jepang</option><option value="en">English</option><option value="id">Indonesia</option></select>
+      <label htmlFor="subtitle-language">Output SRT</label><select id="subtitle-language" value={mode} disabled={busy} onChange={event => setMode(event.target.value)}><option value="original">Bahasa asli</option><option value="en">English</option>{language === 'ja' && <option value="id">Indonesia · JP → ID</option>}</select>
+      {mode === 'id' && <p className="compress-hint">Whisper → English → LibreTranslate</p>}
+      <Button type="submit" disabled={!media || busy || running}>{busy ? 'Mengirim…' : running ? 'Sedang memproses…' : 'Buat subtitle'}</Button>
+      <p className="compress-hint">Maks. 1 proses bersamaan. Tetap berjalan saat pindah halaman.</p>
+      {error && <p className="destructive" role="alert">{error}</p>}
+    </form>
+    <div className="compress-queue"><div className="compress-heading"><h2>Antrean &amp; hasil <span className="job-count">{jobs.length}</span></h2><span>Whisper · medium</span></div>{jobsError && <p className="destructive" role="alert">{jobsError}</p>}
+      <div className="compress-jobs" aria-label="Daftar subtitle">{jobs.map(job => <article className="compress-job" key={job.id} data-subtitle-id={job.id} data-state={job.status}>
+        <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{subtitleJobStatus[job.status] ?? job.status}</Badge></div>
+          <JobTiming job={job} />
+        {job.status === 'uploading' && <div className="compress-progress"><progress max={job.size} value={job.uploaded} aria-label="Progres pengiriman media" /><span>{Math.min(100, job.uploaded / job.size * 100).toFixed(0)}%</span></div>}
+        {job.status === 'processing' && <div className="compress-progress"><progress aria-label="Whisper sedang memproses" /></div>}
+        <p className="compress-hint">{job.language === 'auto' ? 'Auto' : job.language.toUpperCase()} → {job.mode === 'original' ? 'Bahasa asli' : job.mode.toUpperCase()}{job.status === 'uploading' ? ` · ${downloadBytes(job.uploaded)} / ${downloadBytes(job.size)}` : ''}</p>
+        {job.status === 'processing' && <p className="compress-hint">{job.mode === 'id' ? 'Transkripsi dan terjemahan' : 'Transkripsi'} · Persentase tidak tersedia dari Whisper.</p>}
+        {job.error && <p role="alert" className="destructive">{job.error}</p>}
+        {job.output && <p className="compress-output" title={job.output}>{deletedJobFiles.has(job.id) ? 'File hasil sudah dihapus.' : job.output}</p>}
+        <div className="compress-job-actions">
+          {job.output && !deletedJobFiles.has(job.id) && <>
+            <Button variant="outline" size="sm" onClick={() => setPreview({ path: job.output!, size: job.outputSize ?? 0 })}>Lihat hasil</Button>
+            <Button variant="outline" size="sm" asChild><a href={`/api/files/download?${new URLSearchParams({ path: job.output })}`}>Download SRT</a></Button>
+          </>}
+          <JobMoreMenu engine="subtitle" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={job.status === 'done' || job.status === 'error'} busy={busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => remove(job.id)} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
+        </div>
+      </article>)}{!jobs.length && !jobsError && <JobEmptyState loading={!jobsLoaded} icon={SubtitleIcon} title="Belum ada subtitle" description="Pilih video atau audio, atur bahasa, lalu buat subtitle. Hasil SRT akan muncul di sini." pickerId="subtitle-file" label="Pilih video / audio" disabled={busy} />}</div>
+    </div>
+    <Dialog.Root open={!!preview} onOpenChange={open => { if (!open) setPreview(null) }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog subtitle-dialog"><Dialog.Title>{preview?.path.split('/').pop()}</Dialog.Title><Dialog.Description className="sr-only">Preview hasil subtitle.</Dialog.Description>{preview && <SubtitleViewer key={preview.path} path={preview.path} size={preview.size} />}<div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div></Dialog.Content></Dialog.Portal></Dialog.Root>
+    {outputConflict.dialog}
+  </section>
+}

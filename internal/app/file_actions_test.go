@@ -1,0 +1,168 @@
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestFileActionsAndArchive(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "one.txt"), []byte("one"), 0600)
+	os.WriteFile(filepath.Join(dir, "two.txt"), []byte("two"), 0600)
+	os.Mkdir(filepath.Join(dir, "folder"), 0700)
+	os.WriteFile(filepath.Join(dir, "folder", "child"), []byte("child"), 0600)
+	action := func(payload string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/files/action", strings.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		fileActionHandler(dir)(w, r)
+		return w
+	}
+	var result actionResult
+	w := action(`{"action":"rename","paths":["one.txt"],"name":"two.txt"}`)
+	json.Unmarshal(w.Body.Bytes(), &result)
+	if len(result.Failed) != 1 {
+		t.Fatal("existing file overwritten", w.Body.String())
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "two.txt"))
+	if string(data) != "two" {
+		t.Fatal("destination changed")
+	}
+	w = action(`{"action":"rename","paths":["one.txt"],"name":"new.txt"}`)
+	result = actionResult{}
+	json.Unmarshal(w.Body.Bytes(), &result)
+	if len(result.Completed) != 1 {
+		t.Fatal(w.Body.String())
+	}
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("safe"), 0600)
+	os.Symlink(outside, filepath.Join(dir, "escape"))
+	for _, payload := range []string{
+		`{"action":"delete","paths":["."]}`,
+		`{"action":"delete","paths":["../keep.txt"]}`,
+		`{"action":"rename","paths":["two.txt"],"name":"../overwrite"}`,
+		`{"action":"delete","paths":["folder","folder/child"]}`,
+	} {
+		if action(payload).Code != 400 {
+			t.Fatal("invalid request accepted", payload)
+		}
+	}
+	w = action(`{"action":"delete","paths":["escape/keep.txt"]}`)
+	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
+		t.Fatal("escaped root")
+	}
+	query := url.Values{"path": []string{"new.txt", "folder"}}
+	archive := httptest.NewRecorder()
+	archiveHandler(dir)(archive, httptest.NewRequest("GET", "/api/files/archive?"+query.Encode(), nil))
+	reader, err := zip.NewReader(bytes.NewReader(archive.Body.Bytes()), int64(archive.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reader.File) != 3 {
+		t.Fatal("archive missing selection", len(reader.File))
+	}
+	w = action(`{"action":"delete","paths":["new.txt","folder","missing"]}`)
+	result = actionResult{}
+	result = actionResult{}
+	json.Unmarshal(w.Body.Bytes(), &result)
+	if len(result.Completed) != 2 || len(result.Failed) != 1 {
+		t.Fatal("partial delete not reported", w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "folder")); !os.IsNotExist(err) {
+		t.Fatal("folder not removed")
+	}
+	r := httptest.NewRequest("POST", "http://patool/api/files/action", strings.NewReader(`{"action":"delete","paths":["two.txt"]}`))
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	r.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	http.NewCrossOriginProtection().Handler(fileActionHandler(dir)).ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("cross-origin mutation allowed")
+	}
+}
+
+func TestMoveFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"source", "source/album", "source/album/nested", "target"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, contents := range map[string]string{
+		"source/album/nested/image.jpg": "image",
+		"source/one.txt":                "one",
+		"source/conflict.txt":           "original source",
+		"target/conflict.txt":           "original target",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "target"), filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	move := func(payload string, status int) actionResult {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/files/action", strings.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		fileActionHandler(dir)(w, r)
+		if w.Code != status {
+			t.Fatalf("status %d, want %d: %s", w.Code, status, w.Body)
+		}
+		var result actionResult
+		if status == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	move(`{"action":"move","paths":["source/one.txt"],"destination":"../outside"}`, 400)
+	for _, payload := range []string{
+		`{"action":"move","paths":["source/one.txt"],"destination":"link"}`,
+		`{"action":"move","paths":["source/one.txt"],"destination":"alias"}`,
+		`{"action":"move","paths":["source/one.txt"],"destination":"source"}`,
+		`{"action":"move","paths":["source/album"],"destination":"source/album/nested"}`,
+	} {
+		result := move(payload, 200)
+		if len(result.Completed) != 0 || len(result.Failed) != 1 {
+			t.Fatalf("invalid move accepted: %s: %+v", payload, result)
+		}
+	}
+	result := move(`{"action":"move","paths":["source/one.txt","source/conflict.txt","source/album"],"destination":"target"}`, 200)
+	if len(result.Completed) != 2 || result.Failed["source/conflict.txt"] != "Nama tersebut sudah digunakan." {
+		t.Fatalf("unexpected batch result: %+v", result)
+	}
+	result = move(`{"action":"move","paths":["target/one.txt"],"destination":"."}`, 200)
+	if len(result.Completed) != 1 || len(result.Failed) != 0 {
+		t.Fatalf("root move failed: %+v", result)
+	}
+	for name, want := range map[string]string{
+		"one.txt":                       "one",
+		"target/album/nested/image.jpg": "image",
+		"source/conflict.txt":           "original source",
+		"target/conflict.txt":           "original target",
+	} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Fatalf("%s: got %q, want %q (%v)", name, got, want, err)
+		}
+	}
+	for _, name := range []string{"source/one.txt", "source/album", "target/one.txt"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("source still present: %s (%v)", name, err)
+		}
+	}
+}

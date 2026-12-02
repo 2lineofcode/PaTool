@@ -1,0 +1,71 @@
+package app
+
+import (
+	"context"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// NewServer serves the embedded frontend and Patool APIs.
+func NewServer(dist fs.FS) *http.Server {
+	return newServer(dist, nil, "", nil)
+}
+
+func newServer(dist fs.FS, history *jobHistory, logDirectory string, subtitle *subtitleJobs) *http.Server {
+	mux := http.NewServeMux()
+	ctx, cancel := context.WithCancel(context.Background())
+	if history != nil {
+		go syncJobHistory(ctx, subtitle.retryHistory)
+		mux.HandleFunc("GET /api/job-history/{engine}/{id}/log", history.logHandler)
+		mux.HandleFunc("GET /api/job-history/recent", history.recentHandler)
+		mux.HandleFunc("GET /api/job-history/active", history.activeHandler)
+		mux.Handle("POST /api/kiyo/{id}/remove", http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := history.remove("kiyo", r.PathValue("id")); err != nil {
+				historyRemovalError(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"ok":true}`))
+		})))
+		mux.Handle("POST /api/subtitles/{id}/remove", http.NewCrossOriginProtection().Handler(http.HandlerFunc(subtitle.remove)))
+		go syncJobHistory(ctx, func(ctx context.Context) error { return archiveKiyo(ctx, history, "http://kiyo-worker:9010") })
+		go syncJobHistory(ctx, func(ctx context.Context) error {
+			return archiveCompress(ctx, history, "/host/disk", "http://ffmate:3000", logDirectory)
+		})
+	}
+	browserURL, _ := url.Parse("http://browser:5800")
+	mux.Handle("GET /api/browser/", browserHandler(browserURL))
+	kiyo := kiyoWithHistory("http://kiyo-worker:9010", history)
+	mux.HandleFunc("GET /api/kiyo", kiyo)
+	mux.Handle("POST /api/kiyo", http.NewCrossOriginProtection().Handler(kiyo))
+	mux.Handle("POST /api/kiyo/{id}/cancel", http.NewCrossOriginProtection().Handler(kiyo))
+	if subtitle == nil {
+		subtitle = newSubtitleJobs("/host/disk", "http://whisper:9000", "http://subtitles:9001")
+	}
+	mux.HandleFunc("GET /api/subtitles", subtitle.handler)
+	mux.Handle("POST /api/subtitles", http.NewCrossOriginProtection().Handler(http.HandlerFunc(subtitle.handler)))
+	compress := compressionWithHistory("/host/disk", "http://ffmate:3000", history)
+	mux.HandleFunc("GET /api/compress/presets", compress)
+	mux.Handle("POST /api/compress/presets", http.NewCrossOriginProtection().Handler(compress))
+	mux.Handle("POST /api/compress/presets/{preset}/remove", http.NewCrossOriginProtection().Handler(compress))
+	mux.Handle("POST /api/compress/{id}/remove", http.NewCrossOriginProtection().Handler(compress))
+	mux.HandleFunc("GET /api/compress", compress)
+	mux.Handle("POST /api/compress", http.NewCrossOriginProtection().Handler(compress))
+	mux.Handle("POST /api/compress/{id}/cancel", http.NewCrossOriginProtection().Handler(compress))
+	mux.Handle("POST /api/files/upload", http.NewCrossOriginProtection().Handler(uploadHandler("/host/disk")))
+	mux.Handle("POST /api/files/action", http.NewCrossOriginProtection().Handler(fileActionHandler("/host/disk")))
+	mux.HandleFunc("GET /api/files/archive", archiveHandler("/host/disk"))
+	mux.HandleFunc("GET /api/files/metadata", mediaMetadataHandler("/host/disk"))
+	mux.HandleFunc("GET /api/files", filesHandler("/host/disk", "list"))
+	mux.HandleFunc("GET /api/files/stream", filesHandler("/host/disk", "stream"))
+	mux.HandleFunc("GET /api/files/download", filesHandler("/host/disk", "download"))
+	mux.HandleFunc("GET /api/metrics", metricsHandler())
+	mux.HandleFunc("GET /api/services", statusHandler(services))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.Handle("/", http.FileServer(http.FS(dist)))
+	server := &http.Server{Addr: "0.0.0.0:8080", Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
+	server.RegisterOnShutdown(cancel)
+	return server
+}

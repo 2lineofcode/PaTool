@@ -1,0 +1,442 @@
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent } from 'react'
+import { ContextMenu, Dialog } from 'radix-ui'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
+import { navigate } from '@/lib/navigation'
+import { Button } from '@/components/ui/button'
+import { isSubtitleMedia } from '@/lib/subtitle-jobs'
+import { isCompressVideo } from '@/lib/compression'
+import { videoType } from '@/lib/subtitles'
+import { MediaMetadata } from '@/components/media-metadata'
+import { SubtitleViewer } from '@/components/subtitle-viewer'
+import { Input } from '@/components/ui/input'
+import { matchesFile, selectFiles, topLevelPaths, parseFileView, pathsToMove } from '@/lib/file-selection'
+import type { FileFilter, FileView } from '@/lib/file-selection'
+
+const VideoPreview = lazy(() => import('@/components/video-preview').then(module => ({ default: module.VideoPreview })))
+
+type Entry = { name: string; directory: boolean; size: number; modified: string }
+type Item = Entry & { path: string }
+type ActionResult = { completed: string[]; failed: Record<string, string> }
+type FileAction = 'rename' | 'delete' | 'mkdir' | 'move'
+const moveType = 'application/x-patool-move'
+const currentFolder = () => {
+  const path = new URLSearchParams(location.search).get('folder')
+  return path === '.' ? '' : path ?? ''
+}
+const query = (path: string) => new URLSearchParams({ path: path || '.' }).toString()
+const folderLabel = (path: string) => path ? `Downloads/${path}` : 'Downloads'
+function dropFolder(target: EventTarget | null) {
+  return target instanceof Element ? target.closest<HTMLElement>('[data-drop-folder]')?.dataset.dropFolder : undefined
+}
+async function fileAction(action: FileAction, paths: string[], details?: { name: string } | { destination: string }): Promise<ActionResult> {
+  const response = await fetch('/api/files/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, paths, ...details }) })
+  if (!response.ok) throw new Error(`Operasi gagal (${response.status}). Refresh lalu coba lagi.`)
+  return response.json()
+}
+function failureMessage(result: ActionResult) {
+  return Object.entries(result.failed).map(([path, reason]) => `${path}: ${reason}`).join('\n')
+}
+function size(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KiB', 'MiB', 'GiB', 'TiB']
+  let value = bytes / 1024, index = 0
+  while (value >= 1024 && index < units.length - 1) { value /= 1024; index++ }
+  return `${value.toFixed(1)} ${units[index]}`
+}
+async function list(path: string, signal?: AbortSignal, search = ''): Promise<Item[]> {
+  const response = await fetch(`/api/files?${query(path)}${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`, { signal, cache: 'no-store' })
+  if (!response.ok) throw new Error(search.trim() ? await response.text() : 'Folder tidak bisa dibuka. Periksa izin atau refresh.')
+  const entries: (Entry & { path?: string })[] = await response.json()
+  return entries.map(entry => ({ ...entry, path: entry.path ?? [path, entry.name].filter(Boolean).join('/') }))
+}
+function TreeNode({ item, depth, render, search, filter, revision }: { item: Item; depth: number; search: string; filter: FileFilter; revision: number; render: (item: Item, depth: number, expand?: ReactNode) => ReactNode }) {
+  const [expanded, setExpanded] = useState(false)
+  const [children, setChildren] = useState<Item[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!expanded) return
+    const controller = new AbortController()
+    setError('')
+    list(item.path, controller.signal).then(result => { if (!controller.signal.aborted) setChildren(result) }).catch(() => { if (!controller.signal.aborted) setError('Folder tidak bisa dibaca.') })
+    return () => controller.abort()
+  }, [expanded, item.path, revision])
+  const expand = item.directory ? <button type="button" className="tree-expander" aria-label={`${expanded ? 'Tutup' : 'Perluas'} ${item.name}`} aria-expanded={expanded} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); setExpanded(value => !value) }}><HugeiconsIcon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={16} /></button> : <span className="tree-spacer" />
+  const visible = children?.filter(child => matchesFile(child, search, filter))
+  return <>{render(item, depth, expand)}{expanded && <div className="tree-children">{error ? <span className="tree-message" role="alert">{error}</span> : !visible ? <span className="tree-message">Memuat…</span> : visible.length === 0 ? <span className="tree-message">Tidak ada item.</span> : visible.map(child => <TreeNode key={child.path} item={child} depth={depth + 1} render={render} search={search} filter={filter} revision={revision} />)}</div>}</>
+}
+
+function FileColumn({ path, revision, entries, children }: { path: string; revision: number; entries?: Item[] | null; children: (items: Item[] | null, error: string) => ReactNode }) {
+  const [items, setItems] = useState<Item[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (entries !== undefined) {
+      if (entries !== null) setItems(entries)
+      return
+    }
+    const controller = new AbortController()
+    list(path, controller.signal).then(result => {
+      if (!controller.signal.aborted) { setItems(result); setError('') }
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(error.message)
+    })
+    return () => controller.abort()
+  }, [path, revision, entries])
+  return children(entries === undefined ? items : entries, entries === undefined ? error : '')
+}
+
+export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload: (files: File[], folder: string) => void; uploadRevision: number }) {
+  const [folder, setFolder] = useState(currentFolder)
+  const [entries, setEntries] = useState<Item[] | null>(null)
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [view, setView] = useState<FileView>(() => { try { return parseFileView(localStorage.getItem('patool-file-view')) } catch { return 'list' } })
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<FileFilter>('all')
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const [selected, setSelected] = useState<string[]>([])
+  const [cutPaths, setCutPaths] = useState<string[]>([])
+  const [dragPaths, setDragPaths] = useState<string[]>([])
+  const [dropTarget, setDropTarget] = useState<string>()
+  const [modal, setModal] = useState<'info' | 'rename' | 'delete' | 'mkdir' | 'video' | 'subtitle' | 'media-info' | null>(null)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
+  const uploadInput = useRef<HTMLInputElement>(null)
+  const revealFile = useRef(new URLSearchParams(location.search).get('select') ?? '')
+  const anchor = useRef('')
+  const container = useRef<HTMLDivElement>(null)
+  const columns = view === 'columns' && !search.trim()
+  useEffect(() => {
+    if (columns && container.current) container.current.scrollLeft = container.current.scrollWidth
+  }, [columns, folder])
+  const known = useRef(new Map<string, Item>())
+  const listed = useRef({ folder, search, revision })
+  const listingRevision = revision + uploadRevision
+  const chosen = selected.map(path => known.current.get(path)).filter((item): item is Item => !!item)
+  useEffect(() => {
+    const pop = () => {
+      const path = currentFolder()
+      if (path !== listed.current.folder) { setEntries(null); setError('') }
+      setFolder(path); setSearch(''); setSelected([]); anchor.current = ''
+    }
+    window.addEventListener('popstate', pop)
+    return () => window.removeEventListener('popstate', pop)
+  }, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    if (listed.current.folder !== folder || listed.current.search !== search) {
+      setEntries(null)
+    }
+    if (listed.current.folder !== folder || listed.current.search !== search || listed.current.revision !== revision) {
+      setSelected([]); anchor.current = ''; known.current.clear()
+    }
+    listed.current = { folder, search, revision }
+    setError('')
+    const timer = setTimeout(() => {
+      list(folder, controller.signal, search).then(result => {
+        if (controller.signal.aborted) return
+        setEntries(result)
+        const target = revealFile.current
+        if (target) {
+          const item = result.find(item => item.path === target)
+          if (item) { known.current.set(target, item); setSelected([target]); anchor.current = target }
+          else { setActionError('File yang dituju tidak ditemukan di folder ini.'); revealFile.current = '' }
+        }
+      }).catch(e => { if (!controller.signal.aborted) { setError(e.message); setEntries([]) } })
+    }, search.trim() ? 300 : 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [folder, revision, search, uploadRevision])
+  useEffect(() => {
+    const target = revealFile.current
+    if (!entries || !target) return
+    const node = Array.from(container.current?.querySelectorAll<HTMLElement>('[data-file-item]') ?? []).find(node => node.dataset.fileItem === target)
+    if (!node) return
+    node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    node.focus({ preventScroll: true })
+    revealFile.current = ''
+    const url = new URL(location.href)
+    url.searchParams.delete('select')
+    history.replaceState(null, '', url)
+  }, [entries, columns])
+  function open(path: string) {
+    const url = new URL(location.href)
+    revealFile.current = ''
+    url.searchParams.delete('select')
+    if (path) url.searchParams.set('folder', path); else url.searchParams.delete('folder')
+    history.pushState(null, '', url)
+    if (path !== folder) { setEntries(null); setError('') }
+    setFolder(path); setSearch(''); setSelected([]); anchor.current = ''
+    if (path === folder) setRevision(value => value + 1)
+  }
+  function changeView(value: FileView) {
+    setView(value)
+    try { localStorage.setItem('patool-file-view', value) } catch { /* Storage may be unavailable. */ }
+  }
+  function visiblePaths(scope: HTMLElement | null = container.current) { return Array.from(scope?.querySelectorAll<HTMLElement>('[data-file-item]') ?? []).map(node => node.dataset.fileItem!) }
+  function select(item: Item, event: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'currentTarget'>) {
+    const visible = visiblePaths(event.currentTarget.closest<HTMLElement>('.file-column-items') ?? container.current)
+    setSelected(current => selectFiles(current, item.path, visible, anchor.current, event.ctrlKey || event.metaKey, event.shiftKey))
+    if (!event.shiftKey) anchor.current = item.path
+  }
+  function showModal(value: 'info' | 'rename' | 'delete' | 'mkdir') {
+    if (busy) return
+    setActionError(''); setName(value === 'mkdir' ? '' : chosen[0]?.name ?? ''); setModal(value)
+  }
+  async function mutate(action: 'rename' | 'delete' | 'mkdir') {
+    setBusy(true); setActionError('')
+    try {
+      const result = await fileAction(action, action === 'mkdir' ? [folder || '.'] : topLevelPaths(selected), action === 'delete' ? undefined : { name })
+      if (result.completed.length) { setRevision(value => value + 1); setModal(null) }
+      const message = failureMessage(result)
+      if (message) setActionError(message)
+      else setModal(null)
+    } catch (e) { setActionError(e instanceof Error ? e.message : 'Operasi gagal.') }
+    finally { setBusy(false) }
+  }
+  function cut() {
+    const paths = topLevelPaths(selected)
+    if (!paths.length || busy) return
+    if (paths.length > 100) { setActionError('Pilih maksimal 100 item untuk dipindahkan sekaligus.'); return }
+    setCutPaths(paths); setActionError(''); setStatusMessage('')
+  }
+  function endDrag() { setDragPaths([]); setDropTarget(undefined) }
+  function startDrag(event: DragEvent, item: Item) {
+    const paths = topLevelPaths(selected.includes(item.path) ? selected : [item.path])
+    if (busy || modal || paths.length > 100) {
+      event.preventDefault()
+      if (paths.length > 100) setActionError('Pilih maksimal 100 item untuk dipindahkan sekaligus.')
+      return
+    }
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(moveType, '1')
+    setDragPaths(paths); setActionError(''); setStatusMessage('')
+  }
+  async function move(paths: string[], destination: string, paste = false) {
+    if (busy || modal) return
+    const sources = pathsToMove(paths, destination)
+    if (!sources.length) return
+    setBusy(true); setActionError(''); setStatusMessage('')
+    try {
+      const result = await fileAction('move', sources, { destination: destination || '.' })
+      if (result.completed.length) {
+        setStatusMessage(`${result.completed.length} item dipindahkan ke ${folderLabel(destination)}.`)
+        setRevision(value => value + 1)
+      }
+      setCutPaths(current => paste ? sources.filter(path => Object.hasOwn(result.failed, path)) : current.filter(path => !result.completed.some(source => path === source || path.startsWith(source + '/'))))
+      setActionError(failureMessage(result))
+    } catch (e) { setActionError(e instanceof Error ? e.message : 'Gagal memindahkan item.') }
+    finally { setBusy(false) }
+  }
+  function uploadFiles(files: File[]) {
+    if (!files.length || busy) return
+    setActionError('')
+    enqueueUpload(files, folder)
+  }
+  function download() {
+    const paths = topLevelPaths(selected)
+    if (paths.length > 100) { setActionError('Pilih maksimal 100 item untuk download sekaligus.'); return }
+    const one = paths.length === 1 ? known.current.get(paths[0]) : undefined
+    const url = one && !one.directory ? `/api/files/download?${query(one.path)}` : `/api/files/archive?${new URLSearchParams(paths.map(path => ['path', path]))}`
+    const link = document.createElement('a'); link.href = url; link.download = ''; link.click()
+  }
+  function shortcuts(event: KeyboardEvent<HTMLDivElement>) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(visiblePaths(event.currentTarget)) }
+    if (event.key === 'Escape') setSelected([])
+    if (selected.length && event.key === 'Delete') { event.preventDefault(); showModal('delete') }
+    if (selected.length === 1 && event.key === 'F2') { event.preventDefault(); showModal('rename') }
+  }
+  function openItem(item: Item) {
+    if (item.directory) { open(item.path); return }
+    setActionError(''); setSelected([item.path]); setModal(videoType(item.name) ? 'video' : /\.(srt|vtt)$/i.test(item.name) ? 'subtitle' : 'info')
+  }
+  function renderItem(item: Item, depth = 0, expand?: ReactNode) {
+    known.current.set(item.path, item)
+    const active = selected.includes(item.path)
+    const columnFolder = columns && item.directory
+    return <ContextMenu.Root key={item.path}>
+      <ContextMenu.Trigger asChild>
+        <div className={`file-item ${active ? 'is-selected' : ''}`} data-file-item={item.path} role="option" aria-selected={active} tabIndex={0}
+          draggable={!busy} onDragStart={event => startDrag(event, item)} onDragEnd={endDrag}
+          data-drop-folder={item.directory ? item.path : undefined} data-drop-active={dropTarget === item.path || undefined}
+          data-moving={dragPaths.includes(item.path) || cutPaths.includes(item.path) || undefined}
+          data-open-folder={columnFolder && (folder === item.path || folder.startsWith(item.path + '/')) || undefined}
+          onClick={event => {
+            if (columnFolder && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+              if (item.path !== folder) open(item.path)
+            } else select(item, event)
+          }} onDoubleClick={() => { if (!columnFolder) openItem(item) }}
+          onContextMenu={() => { if (!active) { setSelected([item.path]); anchor.current = item.path } }}
+          onKeyDown={event => { if (event.key === 'Enter' || (columnFolder && event.key === 'ArrowRight')) { event.preventDefault(); openItem(item) } if (event.key === ' ') { event.preventDefault(); select(item, { ...event, currentTarget: event.currentTarget, ctrlKey: true }) } }}>
+          <div className="file-primary" style={{ '--tree-depth': depth } as CSSProperties}>
+            <input type="checkbox" checked={active} aria-label={`Pilih ${item.name}`} onKeyDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onChange={() => { setSelected(current => selectFiles(current, item.path, [], '', true, false)); anchor.current = item.path }} />
+            {expand}<HugeiconsIcon icon={item.directory ? FolderOpenIcon : File01Icon} className="file-type-icon" size={view === 'grid' ? 36 : columns ? 16 : 20} /><span className="file-label" title={item.name}>{item.name}{search.trim() && <small className="file-result-path">{item.path}</small>}</span>{columnFolder && <HugeiconsIcon icon={ArrowRight01Icon} className="file-column-chevron" size={14} />}
+          </div>
+          <span className="file-meta file-size">{item.directory ? 'Folder' : size(item.size)}</span>
+          <time className="file-meta file-date" dateTime={item.modified}>{new Date(item.modified).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</time>
+        </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal><ContextMenu.Content className="file-context" collisionPadding={8}>
+        <ContextMenu.Label className="file-context-label">{active ? selected.length : 1} item</ContextMenu.Label>
+        {chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name) && <ContextMenu.Sub>
+          <ContextMenu.SubTrigger><HugeiconsIcon icon={Layers01Icon} size={16} />Actions<HugeiconsIcon className="file-context-chevron" icon={ArrowRight01Icon} size={14} /></ContextMenu.SubTrigger>
+          <ContextMenu.Portal><ContextMenu.SubContent className="file-context" sideOffset={4} collisionPadding={8}>
+        {chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('media', chosen[0].path); url.hash = 'subtitle'; navigate(url) }}><HugeiconsIcon icon={SubtitleIcon} size={16} />Buat subtitle</ContextMenu.Item>}
+        {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'kiyo'; navigate(url) }}><HugeiconsIcon icon={Video01Icon} size={16} />Kiyo / LTX</ContextMenu.Item>}
+        {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'compress'; navigate(url) }}><HugeiconsIcon icon={Layers01Icon} size={16} />Compress</ContextMenu.Item>}
+        {chosen.length === 1 && videoType(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('video')}><HugeiconsIcon icon={PlayIcon} size={16} />Play video</ContextMenu.Item>}
+          </ContextMenu.SubContent></ContextMenu.Portal>
+        </ContextMenu.Sub>}
+        {chosen.length === 1 && /\.(srt|vtt)$/i.test(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Buka subtitle</ContextMenu.Item>}
+        {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('media-info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Video info</ContextMenu.Item>}
+        {chosen.length === 1 && !chosen[0].directory && (isSubtitleMedia(chosen[0].name) || /\.(srt|vtt)$/i.test(chosen[0].name)) && <ContextMenu.Separator />}
+        <ContextMenu.Item onSelect={() => showModal('info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Info file</ContextMenu.Item>
+        <ContextMenu.Item disabled={selected.length !== 1} onSelect={() => showModal('rename')}><HugeiconsIcon icon={Edit02Icon} size={16} />{chosen.length === 1 && chosen[0].directory ? 'Rename folder' : 'Rename'}</ContextMenu.Item>
+        <ContextMenu.Item disabled={busy} onSelect={cut}><HugeiconsIcon icon={ScissorsIcon} size={16} />Potong</ContextMenu.Item>
+        <ContextMenu.Item onSelect={download}><HugeiconsIcon icon={Download04Icon} size={16} />Download{selected.length > 1 ? ' ZIP' : ''}</ContextMenu.Item>
+        <ContextMenu.Separator />
+        <ContextMenu.Item className="destructive" onSelect={() => showModal('delete')}><HugeiconsIcon icon={Delete02Icon} size={16} />Delete</ContextMenu.Item>
+      </ContextMenu.Content></ContextMenu.Portal>
+    </ContextMenu.Root>
+  }
+  const parts = folder.split('/').filter(Boolean)
+  const filtered = entries?.filter(item => matchesFile(item, search, filter)) ?? []
+  const canPaste = !busy && pathsToMove(cutPaths, folder).length > 0
+  function breadcrumb(path: string, label: string) {
+    return <button type="button" aria-current={path === folder ? 'location' : undefined} data-drop-folder={path} data-drop-active={dropTarget === path || undefined} onClick={() => open(path)}>{label}</button>
+  }
+  function resetSelection() { setSelected([]); anchor.current = '' }
+  function resetFilters() { setSearch(''); setFilter('all'); resetSelection() }
+  function emptyState(noMatches: boolean) {
+    return <div className="files-empty files-empty-state">
+      <div className="files-empty-icon"><HugeiconsIcon icon={noMatches ? Search01Icon : FolderOpenIcon} size={22} aria-hidden="true" /></div>
+      <div role="status">
+        <p className="files-empty-title">{noMatches ? 'Tidak ada hasil' : 'Folder kosong'}</p>
+        <p>{noMatches ? 'Coba kata kunci lain atau reset filter.' : 'Seret file ke sini untuk menguploadnya.'}</p>
+      </div>
+      {noMatches
+        ? <Button variant="outline" size="sm" onClick={resetFilters}>Reset pencarian & filter</Button>
+        : <Button variant="outline" size="sm" disabled={busy} onClick={() => uploadInput.current?.click()}>Pilih file</Button>}
+    </div>
+  }
+  function hasFiles(event: DragEvent) { return event.dataTransfer.types.includes('Files') }
+  return <section className="file-explorer" aria-label="File explorer Downloads"
+    onKeyDown={event => {
+      if (modal || (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable], [role="menu"]'))) return
+      if (event.key === 'Escape' && cutPaths.length && !busy) setCutPaths([])
+      if (!(event.ctrlKey || event.metaKey)) return
+      if (event.key.toLowerCase() === 'x' && selected.length) { event.preventDefault(); cut() }
+      if (event.key.toLowerCase() === 'v' && canPaste) { event.preventDefault(); void move(cutPaths, folder, true) }
+    }}
+    onDragEnter={event => { if (hasFiles(event)) { event.preventDefault(); dragDepth.current++; if (!modal && !busy) setDragging(true) } }}
+    onDragOver={event => {
+      if (dragPaths.length && event.dataTransfer.types.includes(moveType)) {
+        const path = dropFolder(event.target)
+        const valid = path !== undefined && !busy && !modal && pathsToMove(dragPaths, path).length > 0
+        if (valid) event.preventDefault()
+        event.dataTransfer.dropEffect = valid ? 'move' : 'none'
+        setDropTarget(valid ? path : undefined)
+      } else if (hasFiles(event)) {
+        event.preventDefault()
+        event.dataTransfer.dropEffect = modal || busy ? 'none' : 'copy'
+      }
+    }}
+    onDragLeave={event => {
+      if (hasFiles(event)) {
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }
+      if (dropFolder(event.target) === dropTarget && dropFolder(event.relatedTarget) !== dropTarget) setDropTarget(undefined)
+    }}
+    onDrop={event => {
+      if (dragPaths.length && event.dataTransfer.types.includes(moveType)) {
+        event.preventDefault()
+        const path = dropFolder(event.target)
+        endDrag()
+        if (path !== undefined) void move(dragPaths, path)
+        return
+      }
+      if (!hasFiles(event)) return
+      event.preventDefault(); dragDepth.current = 0; setDragging(false)
+      if (modal || busy) return
+      const items = Array.from(event.dataTransfer.items)
+      if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) { setActionError('Drop folder belum didukung. Pilih file untuk diupload.'); return }
+      uploadFiles(Array.from(event.dataTransfer.files))
+    }}>
+    {dragging && <div className="file-drop-overlay" role="status"><HugeiconsIcon icon={FolderOpenIcon} size={32} /><strong>Lepas file untuk upload</strong><span>Downloads/{folder}</span></div>}
+    <div className="files-toolbar">
+      <nav className="file-breadcrumb" aria-label="Lokasi folder">{breadcrumb('', 'Downloads')}{parts.map((part, index) => <span key={index}><span aria-hidden="true">/</span>{breadcrumb(parts.slice(0, index + 1).join('/'), part)}</span>)}</nav>
+      <div className="header-actions">
+        <Button variant="outline" disabled={busy} onClick={() => showModal('mkdir')}>New Folder</Button>
+        <Button variant="outline" disabled={busy} onClick={() => uploadInput.current?.click()}>Upload</Button>
+        <input ref={uploadInput} type="file" multiple hidden aria-label="Upload file" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; uploadFiles(files) }} />
+        <div className="file-view-switch" role="group" aria-label="Mode tampilan">{([{ id: 'tree', label: 'Tree', icon: FolderLibraryIcon }, { id: 'grid', label: 'Grid', icon: GridViewIcon }, { id: 'list', label: 'List', icon: ListViewIcon }, { id: 'columns', label: 'Columns', icon: Layout3ColumnIcon }] as const).map(mode => <Button key={mode.id} variant={view === mode.id ? 'secondary' : 'ghost'} aria-pressed={view === mode.id} title={mode.label} onClick={() => changeView(mode.id)}><HugeiconsIcon icon={mode.icon} size={16} />{mode.label}</Button>)}</div>
+        <Button variant="ghost" size="icon" aria-label="Refresh file" title="Refresh file" onClick={() => setRevision(value => value + 1)}><HugeiconsIcon icon={RefreshIcon} size={18} /></Button>
+      </div>
+    </div>
+    <div className="file-filters">
+      <div className="file-search"><HugeiconsIcon icon={Search01Icon} size={18} /><Input type="search" aria-label="Cari file" placeholder="Cari nama termasuk subfolder…" value={search} onChange={event => { setSearch(event.target.value); resetSelection() }} /></div>
+      <select aria-label="Filter jenis file" value={filter} onChange={event => { setFilter(event.target.value as FileFilter); resetSelection() }}>{([['all', 'Semua jenis'], ['video', 'Video'], ['audio', 'Audio'], ['subtitle', 'Subtitle'], ['image', 'Gambar'], ['folder', 'Folder'], ['other', 'Lainnya']] as const).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+      {(search || filter !== 'all') && <Button variant="ghost" size="sm" onClick={resetFilters}>Reset</Button>}
+    </div>
+    <div className="file-selection-bar">
+      <span role="status">{dragPaths.length ? dropTarget === undefined ? `Seret ${dragPaths.length} item ke folder tujuan` : `Lepas untuk pindah ke ${folderLabel(dropTarget)}` : busy && !modal ? 'Memindahkan item…' : cutPaths.length ? `${cutPaths.length} item dipotong. Buka folder tujuan lalu tempel.` : selected.length ? `${selected.length} dipilih` : `${filtered.length} dari ${entries?.length ?? 0} item`}</span>
+      {cutPaths.length > 0 && <><Button variant="outline" size="sm" disabled={!canPaste} onClick={() => void move(cutPaths, folder, true)}><HugeiconsIcon icon={ClipboardPasteIcon} size={16} />Tempel di sini</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => setCutPaths([])}>Batal potong</Button></>}
+      {selected.length > 0 && <><Button variant="ghost" size="sm" onClick={() => showModal('info')}>Info</Button><Button variant="ghost" size="sm" disabled={selected.length !== 1} onClick={() => showModal('rename')}>Rename</Button><Button variant="ghost" size="sm" disabled={busy} onClick={cut}>Potong</Button><Button variant="ghost" size="sm" onClick={download}>Download</Button><Button variant="ghost" size="sm" className="destructive" onClick={() => showModal('delete')}>Delete</Button><Button variant="ghost" size="sm" onClick={resetSelection}>Batal pilih</Button></>}
+      {!selected.length && !cutPaths.length && !dragPaths.length && filtered.length > 0 && <small>Seret item ke folder untuk memindahkannya</small>}
+    </div>
+    {statusMessage && <p className="upload-complete" role="status">{statusMessage}</p>}
+    {(error || (!modal && actionError)) && <div className="error" role="alert"><span>{error || actionError}</span><Button variant="ghost" onClick={() => setRevision(value => value + 1)}>Refresh</Button></div>}
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild><div className="file-context-area" tabIndex={0} aria-label="Area file">
+    {columns ? <div ref={container} className="file-items view-columns">
+      {['Downloads', ...parts].map((label, index) => {
+        const path = parts.slice(0, index).join('/')
+        const current = path === folder
+        return <FileColumn key={path} path={path} entries={current ? entries : undefined} revision={listingRevision}>{(items, columnError) => {
+          const visible = items?.filter(item => matchesFile(item, '', filter))
+          return <div className="file-column" data-current={current || undefined}>
+            <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
+            <div className="file-column-items" role="listbox" aria-label={folderLabel(path)} aria-multiselectable="true" onKeyDown={shortcuts}>
+              {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <p className="file-column-message" role="status">Memuat…</p> : visible.map(item => renderItem(item))}
+            </div>
+            {visible && !visible.length && (current ? !error && emptyState(!!items?.length) : !columnError && <p className="file-column-message">{items?.length ? 'Tidak ada item yang cocok.' : 'Folder kosong.'}</p>)}
+          </div>
+        }}</FileColumn>
+      })}
+    </div> : error ? null : entries === null ? <div className="files-empty files-empty-state" role="status">{search.trim() ? 'Mencari di subfolder…' : 'Memuat file…'}</div> : !filtered.length ? emptyState(!!search.trim() || entries.length > 0) : <>
+      {view !== 'grid' && <div className="file-list-heading"><span>Nama</span><span>Ukuran</span><span>Diubah</span></div>}
+      <div ref={container} className={`file-items view-${view === 'columns' ? 'list' : view}`} role="listbox" aria-label="Daftar file" aria-multiselectable="true" onKeyDown={shortcuts}>
+        {filtered.map(item => view === 'tree' && !search.trim() ? <TreeNode key={item.path} item={item} depth={0} render={renderItem} search={search} filter={filter} revision={listingRevision} /> : renderItem(item))}
+      </div>
+    </>}
+      </div></ContextMenu.Trigger>
+      <ContextMenu.Portal><ContextMenu.Content className="file-context" collisionPadding={8}>
+        <ContextMenu.Label className="file-context-label">{folderLabel(folder)}</ContextMenu.Label>
+        <ContextMenu.Item disabled={busy} onSelect={() => showModal('mkdir')}><HugeiconsIcon icon={FolderOpenIcon} size={16} />New Folder</ContextMenu.Item>
+        <ContextMenu.Item disabled={busy} onSelect={() => uploadInput.current?.click()}><HugeiconsIcon icon={Upload04Icon} size={16} />Upload</ContextMenu.Item>
+        <ContextMenu.Item disabled={!canPaste} onSelect={() => void move(cutPaths, folder, true)}><HugeiconsIcon icon={ClipboardPasteIcon} size={16} />Tempel di sini</ContextMenu.Item>
+        <ContextMenu.Separator />
+        <ContextMenu.Item onSelect={() => setRevision(value => value + 1)}><HugeiconsIcon icon={RefreshIcon} size={16} />Refresh</ContextMenu.Item>
+      </ContextMenu.Content></ContextMenu.Portal>
+    </ContextMenu.Root>
+    <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open && !busy) setModal(null) }}>
+      <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className={`file-dialog ${modal === 'video' ? 'video-dialog' : modal === 'subtitle' ? 'subtitle-dialog' : ''}`} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onPointerDownOutside={event => { if (busy) event.preventDefault() }}>
+        <Dialog.Title>{modal === 'media-info' ? 'Video info' : modal === 'video' || modal === 'subtitle' ? chosen[0]?.name ?? 'Video' : modal === 'info' ? 'Info file' : modal === 'mkdir' ? 'New Folder' : modal === 'rename' ? chosen[0]?.directory ? 'Rename folder' : 'Rename' : 'Delete permanen'}</Dialog.Title>
+        <Dialog.Description className={modal === 'media-info' ? 'media-info-path' : modal === 'video' || modal === 'subtitle' ? 'sr-only' : undefined}>{modal === 'media-info' ? `Downloads/${chosen[0]?.path ?? ''}` : modal === 'delete' ? `${topLevelPaths(selected).length} item beserta isinya akan dihapus permanen. Tidak bisa dibatalkan.` : modal === 'mkdir' ? 'Buat folder di lokasi yang sedang dibuka.' : modal === 'rename' ? chosen[0]?.directory ? 'Masukkan nama folder baru.' : 'Masukkan nama baru, termasuk ekstensi file.' : `${chosen.length} item dipilih.`}</Dialog.Description>
+        {modal === 'media-info' && chosen[0] && <MediaMetadata key={chosen[0].path} path={chosen[0].path} />}
+        {modal === 'video' && chosen[0] && <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview key={chosen[0].path} path={chosen[0].path} /></Suspense>}
+        {modal === 'subtitle' && chosen[0] && <SubtitleViewer key={chosen[0].path} path={chosen[0].path} size={chosen[0].size} />}
+        {modal === 'info' && <div className="file-info-list">{chosen.map(item => <dl key={item.path}><dt>Nama</dt><dd>{item.name}</dd><dt>Path</dt><dd>Downloads/{item.path}</dd><dt>Jenis</dt><dd>{item.directory ? 'Folder' : 'File'}</dd><dt>Ukuran</dt><dd>{item.directory ? '—' : size(item.size)}</dd><dt>Diubah</dt><dd>{new Date(item.modified).toLocaleString('id-ID')}</dd></dl>)}</div>}
+        {(modal === 'rename' || modal === 'mkdir') && <form id="rename-file" onSubmit={event => { event.preventDefault(); void mutate(modal) }}><label htmlFor="new-file-name">Nama</label><Input autoFocus id="new-file-name" value={name} disabled={busy} onChange={event => setName(event.target.value)} required /></form>}
+        {modal === 'delete' && <ul className="delete-file-list">{topLevelPaths(selected).map(path => <li key={path}>{path}</li>)}</ul>}
+        {actionError && <p className="destructive" role="alert">{actionError}</p>}
+        <div className="file-dialog-actions"><Button variant="outline" disabled={busy} onClick={() => setModal(null)}>{modal === 'media-info' || modal === 'info' || modal === 'video' || modal === 'subtitle' ? 'Tutup' : 'Batal'}</Button>{(modal === 'rename' || modal === 'mkdir') && <Button type="submit" form="rename-file" disabled={busy || !name.trim()}>{busy ? 'Menyimpan…' : modal === 'mkdir' ? 'Buat folder' : 'Simpan'}</Button>}{modal === 'delete' && <Button variant="destructive" disabled={busy} onClick={() => void mutate('delete')}>{busy ? 'Menghapus…' : 'Delete permanen'}</Button>}</div>
+        <Dialog.Close asChild><button type="button" className="file-dialog-close" aria-label="Tutup dialog" disabled={busy}><HugeiconsIcon icon={Cancel01Icon} size={18} /></button></Dialog.Close>
+      </Dialog.Content></Dialog.Portal>
+    </Dialog.Root>
+  </section>
+}
