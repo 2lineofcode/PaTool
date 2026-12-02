@@ -37,7 +37,7 @@ def source_path(root, value):
 
 
 def settings(payload):
-    if not isinstance(payload, dict) or set(payload) - {'path', 'model', 'sensitivity', 'max1080', 'outputPolicy', 'sampleStart'}:
+    if not isinstance(payload, dict) or set(payload) - {'path', 'model', 'sensitivity', 'max1080', 'skipCheck', 'outputPolicy', 'sampleStart'}:
         raise ValueError('Permintaan tidak valid.')
     if payload.get('outputPolicy', '') not in ('', 'ask', 'new', 'overwrite'):
         raise ValueError('Pilihan file hasil tidak valid.')
@@ -48,9 +48,12 @@ def settings(payload):
     model = payload.get('model', 'kiyo-v4')
     sensitivity = payload.get('sensitivity', 'normal')
     limit = payload.get('max1080', True)
+    skip_check = payload.get('skipCheck', False)
+    if type(skip_check) is not bool:
+        raise ValueError('Opsi pemeriksaan awal tidak valid.')
     if model not in ('kiyo-v4', 'kiyo-ltx-v1') or sensitivity not in ('normal', 'low', 'high') or type(limit) is not bool:
         raise ValueError('Model atau opsi Kiyo tidak valid.')
-    return model, sensitivity, limit
+    return model, sensitivity, limit, skip_check
 
 
 class OutputConflict(Exception):
@@ -96,7 +99,7 @@ class Worker:
             return [{**job, 'log': self.log(job['id'])} for job in self.jobs]
 
     def create(self, payload):
-        model, sensitivity, limit = settings(payload)
+        model, sensitivity, limit, skip_check = settings(payload)
         source = source_path(self.root, payload.get('path'))
         with self.lock:
             if self.active:
@@ -115,7 +118,7 @@ class Worker:
             directory.mkdir()  # A dedicated directory prevents overwriting any existing media.
             output = directory / 'result.mp4'
             job = dict(id=job_id, input=payload['path'], model=model, sensitivity=sensitivity,
-                       max1080=limit, outputPolicy=policy, status='queued', output=str(output.relative_to(self.root.resolve())),
+                       max1080=limit, skipCheck=skip_check, outputPolicy=policy, status='queued', output=str(output.relative_to(self.root.resolve())),
                        createdAt=int(time.time()), error='')
             if 'sampleStart' in payload:
                 job['sample'] = dict(start=payload['sampleStart'], duration=60)
@@ -153,7 +156,7 @@ class Worker:
             job = next((job for job in self.jobs if job['id'] == job_id), None)
             if job is None:
                 raise KeyError('Job tidak ditemukan.')
-            if self.active == job_id:
+            if self.active == job_id and job['status'] in ('queued', 'running', 'cancelling'):
                 self.cancel_requested = True
                 job['status'] = 'cancelling'
                 self.save()
@@ -192,6 +195,8 @@ class Worker:
                    '--weights', '/weights', '--sensitivity', job['sensitivity']]
         if job.get('sample'):
             command.extend(['--start', str(job['sample']['start']), '--duration', str(job['sample']['duration'])])
+        if job.get('skipCheck', False):
+            command.append('--skip-check')
         if job['max1080']:
             command.append('--max-1080p')
         try:
@@ -233,7 +238,6 @@ class Worker:
                         job.update(status='done', output=str(target.relative_to(self.root.resolve())))
                         with contextlib.suppress(OSError):
                             output.unlink(missing_ok=True)
-                            output.parent.rmdir()
                     else:
                         job.update(status='skipped', error='Kukkiri tidak menghasilkan output; file ditolak atau tidak perlu diproses. Lihat log.')
         except Exception:
@@ -243,6 +247,8 @@ class Worker:
                 job.update(status='error', error='Worker gagal menjalankan/menyimpan job. Periksa izin, disk, dan log worker.')
         finally:
             with self.lock:
+                with contextlib.suppress(OSError):
+                    output.parent.rmdir()
                 job['finishedAt'] = time.time_ns() // 1_000_000
                 self.active, self.process = None, None
                 try:

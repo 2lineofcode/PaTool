@@ -158,7 +158,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
           <div hidden={page !== 'settings'}><SettingsPanel /></div>
           {page === 'download' && <DownloadPanel />}
           {page === 'subtitle' && <SubtitlePanel whisperLink={serviceLink('whisper', 'Buka Whisper')} />}
-          {page === 'compress' && <CompressPanel ffmateLink={serviceLink('ffmate', 'Buka FFmate')} />}
+          {page === 'compress' && <CompressPanel />}
           {page === 'kiyo' && <KiyoPanel />}
           {page === 'log' && <JobLogPage key={hash} query={hash.split('?')[1] ?? ''} />}
           {page === 'files' && <FileExplorer enqueueUpload={uploads.enqueue} uploadRevision={uploads.revision} />}

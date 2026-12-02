@@ -28,11 +28,11 @@ Saat startup pertama, Patool membuat `.appdata/patool.sqlite` dan `.appdata/setu
 
 Password disimpan sebagai PBKDF2-SHA256 600000 iterasi dengan salt acak, sesi sebagai hash token acak di SQLite. Cookie HttpOnly/SameSite Strict berlaku 7 hari, logout mencabut sesi saat ini; sesi tetap valid setelah restart. Login/setup dibatasi 10 percobaan/menit untuk akun personal. Mutasi dilindungi dari cross-origin; semua API Patool termasuk file download/stream wajib login. `/healthz`, static frontend, dan endpoint login/status tetap publik. UI mengecek sesi tiap 15 detik dan saat window mendapat fokus; API menolak sesi kedaluwarsa langsung.
 
-Login ini khusus Patool. Port langsung Whisper, FFmate, dan aplikasi lain tetap mengikuti auth masing-masing. Listener saat ini HTTP: gunakan jaringan tepercaya/Tailscale, atau HTTPS reverse proxy untuk koneksi publik. Cookie Secure aktif pada koneksi TLS langsung; forwarded headers tidak dipercaya otomatis. Backup `.appdata` sebagai data rahasia (berisi hash kredensial dan sesi).
+Login ini khusus Patool. Port langsung Whisper dan aplikasi lain tetap mengikuti auth masing-masing. Listener saat ini HTTP: gunakan jaringan tepercaya/Tailscale, atau HTTPS reverse proxy untuk koneksi publik. Cookie Secure aktif pada koneksi TLS langsung; forwarded headers tidak dipercaya otomatis. Backup `.appdata` sebagai data rahasia (berisi hash kredensial dan sesi).
 
 ## Jalankan stack
 
-Prasyarat: Docker Engine, Docker Compose dengan dukungan `gpus`, NVIDIA driver dan NVIDIA Container Toolkit, serta Make. Port dashboard (`PATOOL_PORT`, default 8080) dan port 9000, 9001, serta 3001 harus tersedia. Semua listener publik di-bind ke `0.0.0.0`.
+Prasyarat: Docker Engine, Docker Compose dengan dukungan `gpus`, NVIDIA driver dan NVIDIA Container Toolkit, serta Make. Port dashboard (`PATOOL_PORT`, default 8080) dan port 9000 serta 9001 harus tersedia. Semua listener publik di-bind ke `0.0.0.0`.
 
 ```sh
 cp .env.example .env
@@ -80,7 +80,7 @@ Butuh koneksi internet dan ruang disk puluhan GB: image Kiyo sendiri besar dan m
 | whisper | Whisper ASR GPU, `/docs` | 9000 |
 | subtitles | JP → ID, `/docs` | 9001 |
 | translate | Hy-MT2-7B EN → ID | internal 5000 |
-| ffmate | Video compress: web UI `/ui`, Swagger `/swagger/index.html` | 3001 |
+| ffmate | Worker untuk panel Compress | internal 3000 |
 | kiyo-worker | Kukkiri API untuk Patool | internal 9010 |
 
 Patool memeriksa aplikasi melalui DNS service Docker pada network stack, tanpa `host.docker.internal` atau network eksternal wajib. Status HTTP bukan pemeriksaan model/job. Timeout 3 detik, cache 15 detik, browser refresh setiap 30 detik.
@@ -123,13 +123,13 @@ Path relatif di template dihitung dari `deploy/compose.yaml`, termasuk saat mema
 
 ## FFmate
 
-Web UI: `http://192.168.10.97:3001/ui` atau `http://100.113.201.87:3001/ui`. API: `/api/v1`, dokumentasi interaktif: `/swagger/index.html`, health: `/health`. Di jaringan Docker, backend Patool dapat memakai `http://ffmate:3000`.
+Buka panel **Compress** setelah login ke Patool. Backend Patool mengakses FFmate lewat `http://ffmate:3000` di jaringan Docker. API, UI, Swagger, dan health FFmate hanya tersedia di jaringan Docker.
 
 Binary FFmate resmi dipin digest pada `deploy/ffmate/Dockerfile`. Runtime memakai Debian dan paket FFmpeg karena FFmpeg Alpine bawaan upstream tidak menyertakan NVENC; container berjalan sebagai UID 1000. SQLite/preset/antrean tersimpan di volume `patool_ffmate-db`, termasuk setelah `make down`. Downloads dipasang read-write di `/downloads`. GPU NVIDIA tersedia untuk NVENC, satu job aktif (`MAX_CONCURRENT_TASKS=1`). FFmate hanya memproses job yang dikirim; tidak ada watchfolder otomatis. Pilih output file berbeda dari input untuk mempertahankan sumber.
 
 Tes live opsional: `python3 deploy/tests/check_ffmate.py` (membuat video sintetis, menguji job API H.264/HEVC/AV1 NVENC, lalu membersihkan file/task tes).
 
-Jalankan/rebuild dengan `make up SERVICE=ffmate`, log melalui `make logs SERVICE=ffmate`. FFmate berjalan tanpa login sesuai pola dashboard personal; siapa pun yang dapat mengakses port 3001 dapat mengelola task dan menjalankan script di dalam container. Container tidak diberi Docker socket. Pada versi 2.1.1, upstream mencatat error `failed to clean up running tasks on startup` (SQLite code 21). Job API baru H.264/HEVC/AV1 NVENC sudah diuji berhasil; pemulihan job yang terputus saat crash/restart belum diverifikasi.
+Jalankan/rebuild dengan `make up SERVICE=ffmate`, log melalui `make logs SERVICE=ffmate`. Container tidak diberi Docker socket. Pada versi 2.1.1, upstream mencatat error `failed to clean up running tasks on startup` (SQLite code 21). Job API baru H.264/HEVC/AV1 NVENC sudah diuji berhasil; pemulihan job yang terputus saat crash/restart belum diverifikasi.
 
 ### Pilih file media
 
@@ -157,7 +157,7 @@ Mode Kualitas CQ 18–40 mengutamakan kualitas tanpa menargetkan ukuran. Mode Bi
 
 NVENC memakai preset p6, VBR, multipass full-resolution dan spatial AQ. Hasil MP4 baru `compressed-<codec>-<random>.mp4` disimpan di folder sumber, tidak overwrite (`-n`). Tidak menerima command/script/filter bebas. Path dibatasi Downloads, menolak symlink dan karakter yang berbenturan dengan template FFmate (`${`, `&&`, control characters). Runtime FFmate berlabel `patool-compress` agar mengambil task Patool.
 
-Antrean menampilkan progres setiap 2 detik, ukuran sumber/hasil dan penghematan (atau peringatan Lebih besar), serta setting yang dipakai. Cancel untuk job aktif; Hapus riwayat untuk terminal job; Hapus selesai membersihkan job sukses yang tampil. Job terminal otomatis dihapus dari daftar FFmate melalui API setelah commit arsip SQLite. Tombol Hapus riwayat menghapus catatan job dan log dari SQLite setelah job selesai diarsipkan. File sumber dan hasil tetap disimpan. Job Compress baru menyimpan laporan FFmpeg, sedangkan job lama hanya punya data yang masih tersedia dari FFmate. API menolak penghapusan job aktif. Job tetap berjalan saat halaman ditutup, dan Cancel dapat menyisakan output parsial untuk dihapus melalui Files. Tombol Download, Buka folder dan Buka FFmate tetap tersedia. Preset menampilkan item Patool di antara 100 preset FFmate terbaru.
+Antrean menampilkan progres setiap 2 detik, ukuran sumber/hasil dan penghematan (atau peringatan Lebih besar), serta setting yang dipakai. Cancel untuk job aktif; Hapus riwayat untuk terminal job; Hapus selesai membersihkan job sukses yang tampil. Job terminal otomatis dihapus dari daftar FFmate melalui API setelah commit arsip SQLite. Tombol Hapus riwayat menghapus catatan job dan log dari SQLite setelah job selesai diarsipkan. File sumber dan hasil tetap disimpan. Job Compress baru menyimpan laporan FFmpeg, sedangkan job lama hanya punya data yang masih tersedia dari FFmate. API menolak penghapusan job aktif. Job tetap berjalan saat halaman ditutup, dan Cancel dapat menyisakan output parsial untuk dihapus melalui Files. Hasil bisa diunduh atau dibuka lokasinya di Files. Preset menampilkan item Patool di antara 100 preset FFmate terbaru.
 
 API: `GET/POST /api/compress`; create menerima `path`, `codec`, `mode`, `quality`, `videoBitrate` (kbps), `resolution`, `fps`, `audioBitrate` (-1 = tanpa audio), `targetSizeMB` (opsional, mode bitrate), `engine` (gpu/cpu; default gpu), audio -2 = copy. Tambahkan `sampleStart` (detik, opsional) untuk sample; respons job menyertakan `sample` (start, duration, sourceDuration). Client lama dengan `codec`/`quality` tetap memakai mode CQ. `POST /api/compress/{id}/cancel`, `/remove`; `GET/POST /api/compress/presets`; `POST /api/compress/presets/{preset}/remove`. Preset hanya menyimpan opsi tervalidasi, command selalu diregenerasi di backend. Mutasi memakai cross-origin protection. Patool memakai `http://ffmate:3000` di Docker tanpa Docker socket. Tes: `go test -race ./...` dan `node web/tests/compression.test.ts`.
 
@@ -169,7 +169,7 @@ Buka menu **Kiyo / LTX** atau klik kanan video di Files → **Kiyo / LTX**. Pili
 
 Satu job worker aktif. Setiap job menjalankan argv CLI tetap melalui subprocess tanpa shell; request tidak dapat menyisipkan command atau flags bebas. Path harus berupa file video regular di Downloads, tanpa symlink/traversal. Output selalu berada di folder baru `kiyo-<id>/result.mp4` di sebelah input, sehingga sumber tidak ditimpa. Cancel mengirim SIGTERM ke seluruh process group, lalu SIGKILL setelah 10 detik jika diperlukan. File parsial tetap disimpan dan dapat dihapus melalui Files.
 
-Job dan log Kiyo disimpan sementara pada `KIYO_DATA_DIR/patool-kiyo`. Patool mengarsipkan job terminal dan log lengkap ke SQLite, lalu menghapus catatan dan log job dari worker tanpa menghapus hasil video. Job aktif tetap berjalan saat Patool direstart; restart worker memutus proses, dan history menandainya error saat startup berikutnya. Log yang melebihi 64 MiB atau gagal diarsipkan tetap berada di engine sampai dapat diarsipkan. API Patool: `GET /api/kiyo`, `POST /api/kiyo` (`path`, `model`, `sensitivity`, `max1080`), `POST /api/kiyo/{id}/cancel`, dengan cross-origin protection untuk mutasi. Tes worker memakai executable fixture yang tidak menjalankan GPU; tes API proxy dan router memakai `go test -race ./...`.
+Job dan log Kiyo disimpan sementara pada `KIYO_DATA_DIR/patool-kiyo`. Patool mengarsipkan job terminal dan log lengkap ke SQLite, lalu menghapus catatan dan log job dari worker tanpa menghapus hasil video. Job aktif tetap berjalan saat Patool direstart; restart worker memutus proses, dan history menandainya error saat startup berikutnya. Status akhir disimpan meski log gagal diambil. Log yang gagal diarsipkan, termasuk yang melebihi 64 MiB, tetap berada di worker. API Patool: `GET /api/kiyo`, `POST /api/kiyo` (`path`, `model`, `sensitivity`, `max1080`, `skipCheck`), `POST /api/kiyo/{id}/cancel`, dengan cross-origin protection untuk mutasi. Tes worker memakai executable fixture yang tidak menjalankan GPU; tes API proxy dan router memakai `go test -race ./...`.
 
 CLI sekali jalan tetap tersedia sebagai service `kiyo` pada profile `tools`:
 

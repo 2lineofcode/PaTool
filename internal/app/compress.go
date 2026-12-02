@@ -385,6 +385,7 @@ func archiveCompress(ctx context.Context, history *jobHistory, directory, upstre
 		compressionSizes(directory, &job)
 		var report []byte
 		var reportPath string
+		var reportErr error
 		if terminal {
 			if name := compressionReportFile(job.Output); name != "" {
 				reportPath = filepath.Join(logDirectory, name)
@@ -395,24 +396,25 @@ func archiveCompress(ctx context.Context, history *jobHistory, directory, upstre
 					report, err = io.ReadAll(io.LimitReader(file, (64<<20)+1))
 					file.Close()
 					if err != nil || len(report) > 64<<20 {
-						failures = errors.Join(failures, fmt.Errorf("compress report %s unreadable or oversized", job.ID))
-						continue
+						reportErr = fmt.Errorf("compress report %s unreadable or oversized", job.ID)
 					}
 				case !os.IsNotExist(err) || (task.Metadata.CaptureLog && job.Status == "DONE_SUCCESSFUL"):
-					failures = errors.Join(failures, fmt.Errorf("compress report %s: %w", job.ID, err))
-					continue
+					reportErr = fmt.Errorf("compress report %s: %w", job.ID, err)
 				}
 			} else if task.Metadata.CaptureLog && job.Status == "DONE_SUCCESSFUL" {
-				failures = errors.Join(failures, fmt.Errorf("invalid compress log name for %s", job.ID))
-				continue
+				reportErr = fmt.Errorf("invalid compress log name for %s", job.ID)
 			}
+		}
+		if reportErr != nil {
+			failures = errors.Join(failures, reportErr)
+			report = nil
 		}
 		job.HasLog = len(report) > 0
 		if err := history.save("compress", job.ID, job.Status, job, report, task.jobTimes); err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		if !terminal {
+		if !terminal || reportErr != nil {
 			continue
 		}
 		if err := callFFmate(ctx, upstream, "DELETE", "/api/v1/tasks/"+job.ID, nil, nil); err != nil {

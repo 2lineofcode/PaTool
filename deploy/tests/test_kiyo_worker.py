@@ -150,10 +150,20 @@ if source!=b'skip':Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'result f
                         {'path': 'empty.mp4'}, {'path': self.source.name, 'model': '--anything'},
                         {'path': self.source.name, 'command': 'anything'},
                         {'path': self.source.name, 'max1080': 'false'},
+                        {'path': self.source.name, 'skipCheck': 'true'},
                         {'path': self.source.name, 'sensitivity': 'arbitrary'}]:
             with self.assertRaises((ValueError, FileNotFoundError)):
                 self.worker.create(payload)
         self.assertEqual(self.commands, [])
+
+    def test_skip_check_requires_explicit_opt_in(self):
+        self.worker.create({'path': self.source.name})
+        self.wait()
+        self.assertNotIn('--skip-check', self.commands[-1])
+        self.worker.create({'path': self.source.name, 'skipCheck': True})
+        job = self.wait()
+        self.assertTrue(job['skipCheck'])
+        self.assertIn('--skip-check', self.commands[-1])
 
     def test_single_job_and_cancel_process_group(self):
         self.source.write_bytes(b'wait')
@@ -177,12 +187,28 @@ if source!=b'skip':Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'result f
             job = self.wait()
             self.assertEqual(job['status'], status)
             self.assertFalse((self.root / job['output']).exists())
+            self.assertFalse((self.root / job['output']).parent.exists())
             self.assertNotIn('--max-1080p', self.commands[-1])
         self.worker.jobs[0]['status'] = 'running'
         self.worker.save()
         recovered = api.Worker(self.root, self.state)
         self.assertEqual(recovered.list()[0]['status'], 'error')
         self.assertIn('restart', recovered.list()[0]['error'])
+
+    def test_late_cancel_preserves_terminal_status(self):
+        submitted = self.worker.create({'path': self.source.name})
+        completed = self.wait()
+        self.assertEqual(completed['status'], 'done')
+        self.assertTrue((self.root / completed['output']).is_file())
+        with self.worker.lock:
+            # The worker sets the terminal status before clearing the active ID.
+            self.worker.active = submitted['id']
+            for status in ('done', 'error', 'skipped', 'cancelled'):
+                with self.subTest(status=status):
+                    self.worker.jobs[0]['status'] = status
+                    self.worker.cancel(submitted['id'])
+                    self.assertEqual(self.worker.jobs[0]['status'], status)
+                    self.assertFalse(self.worker.cancel_requested)
 
 
 if __name__ == '__main__':

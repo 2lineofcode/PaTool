@@ -24,7 +24,7 @@ type service struct {
 
 var services = []service{
 	{ID: "kiyo", Name: "Kiyo / LTX", Description: "Kukkiri video worker.", Category: "Video", Internal: false, target: "http://kiyo-worker:9010/health"},
-	{ID: "ffmate", Name: "FFmate", Description: "Compress video dengan NVIDIA NVENC.", Category: "Video", Port: 3001, Path: "/ui/", target: "http://ffmate:3000/health"},
+	{ID: "ffmate", Name: "FFmate", Description: "Compress video dengan NVIDIA NVENC.", Category: "Video", target: "http://ffmate:3000/health"},
 	{ID: "browser", Name: "Chromium", Description: "Browser remote dengan extension.", Category: "Download", target: "http://browser:5800/"},
 	{ID: "whisper", Name: "Whisper ASR", Description: "Ubah audio dan video menjadi teks atau subtitle.", Category: "Audio", Port: 9000, Path: "/docs", target: "http://whisper:9000/docs"},
 	{ID: "subtitles", Name: "JP → ID", Description: "Audio Jepang menjadi subtitle bahasa Indonesia.", Category: "Subtitle", Port: 9001, Path: "/docs", target: "http://subtitles:9001/docs"},

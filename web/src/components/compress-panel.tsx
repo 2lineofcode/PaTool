@@ -4,7 +4,6 @@ import { Layers01Icon } from '@hugeicons/core-free-icons'
 import { Badge } from '@/components/ui/badge'
 import { JobEmptyState } from '@/components/job-empty-state'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
 import { MediaPicker } from '@/components/media-picker'
 import { ConfirmAction } from '@/components/confirm-action'
@@ -26,7 +25,7 @@ async function responseJSON<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error((await response.text()).trim() || `Permintaan gagal (${response.status}).`)
   return response.json()
 }
-export function CompressPanel({ ffmateLink }: { ffmateLink: ReactNode }) {
+export function CompressPanel() {
   const outputConflict = useOutputConflict()
   const [sampleStart, setSampleStart] = useState(0)
   const [comparison, setComparison] = useState<Job | null>(null)
@@ -106,7 +105,7 @@ export function CompressPanel({ ffmateLink }: { ffmateLink: ReactNode }) {
   const completed = jobs.filter(job => job.status === 'DONE_SUCCESSFUL')
   return <section className="compress-panel" aria-label="Video compress">
     <form className="compress-form" onSubmit={event => { event.preventDefault(); void submit() }}>
-      <div className="compress-heading"><h2>Video compress</h2>{ffmateLink}</div>
+      <div className="compress-heading"><h2>Video compress</h2></div>
       <label htmlFor="compress-video">Video</label><MediaPicker id="compress-video" value={video} disabled={!!busy} label="Pilih video" accepts={isCompressVideo} onChoose={(path) => { setVideo(path) }} />
       <label htmlFor="compress-preset">Preset</label><select id="compress-preset" value={presetID} disabled={!!busy} onChange={event => { const id = event.target.value; setPresetID(id); const preset = [...builtinCompressionPresets, ...presets].find(p => p.id === id); if (preset) setOptions({ ...preset.options }) }}><option value="custom">Custom</option><optgroup label="Bawaan">{builtinCompressionPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{presets.length > 0 && <optgroup label="Preset saya">{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select>
       <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => { setDraft({ ...options }); setPresetName(''); setSettingsOpen(true) }}>Atur preset</Button>

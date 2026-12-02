@@ -12,7 +12,7 @@ func TestKiyoOutputConflictReachesClient(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
 		json.NewDecoder(r.Body).Decode(&payload)
-		if payload["outputPolicy"] != "ask" || payload["sampleStart"] != float64(0) {
+		if payload["outputPolicy"] != "ask" || payload["sampleStart"] != float64(0) || payload["skipCheck"] != true {
 			t.Error(payload)
 		}
 		w.WriteHeader(409)
@@ -20,7 +20,7 @@ func TestKiyoOutputConflictReachesClient(t *testing.T) {
 	}))
 	defer upstream.Close()
 	response := httptest.NewRecorder()
-	kiyoHandler(upstream.URL)(response, httptest.NewRequest("POST", "/api/kiyo", strings.NewReader(`{"path":"movie.mp4","model":"kiyo-ltx-v1","outputPolicy":"ask","sampleStart":0}`)))
+	kiyoHandler(upstream.URL)(response, httptest.NewRequest("POST", "/api/kiyo", strings.NewReader(`{"path":"movie.mp4","model":"kiyo-ltx-v1","outputPolicy":"ask","sampleStart":0,"skipCheck":true}`)))
 	var conflict outputConflict
 	if response.Code != 409 || json.Unmarshal(response.Body.Bytes(), &conflict) != nil || conflict.Path != "movie-ltx.mp4" || !conflict.CanOverwrite {
 		t.Fatal(response.Code, response.Body.String())
@@ -98,5 +98,55 @@ func TestKiyoWorkerError(t *testing.T) {
 	kiyoHandler(upstream.URL)(response, httptest.NewRequest("GET", "/api/kiyo", nil))
 	if response.Code != 409 || !strings.Contains(response.Body.String(), "Masih ada job") {
 		t.Fatal(response.Code, response.Body.String())
+	}
+}
+
+func TestArchiveKiyoSavesTerminalStatusWhenLogUnavailable(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	auth, err := openAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { auth.db.Close() })
+	history := &jobHistory{auth.db}
+	if err := history.init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := history.save("kiyo", id, "running", map[string]string{"id": id, "status": "running"}, nil, jobTimes{}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, logAvailable := range []bool{false, true} {
+		deleted := make(chan struct{}, 1)
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "GET /jobs":
+				w.Write([]byte(`[{"id":"` + id + `","status":"done"}]`))
+			case "GET /jobs/" + id + "/log":
+				if !logAvailable {
+					http.Error(w, "log unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				w.Write([]byte("restoration complete"))
+			case "DELETE /jobs/" + id:
+				deleted <- struct{}{}
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		err := archiveKiyo(t.Context(), history, upstream.URL)
+		upstream.Close()
+		if (err == nil) != logAvailable || (len(deleted) == 1) != logAvailable {
+			t.Fatalf("log available %v: archive error %v, deleted %d", logAvailable, err, len(deleted))
+		}
+		var status string
+		var log []byte
+		if err := auth.db.QueryRow("SELECT status, log FROM jobs WHERE engine='kiyo' AND id=?", id).Scan(&status, &log); err != nil {
+			t.Fatal(err)
+		}
+		if status != "done" || (string(log) == "restoration complete") != logAvailable {
+			t.Fatalf("log available %v: saved status %q, log %q", logAvailable, status, log)
+		}
 	}
 }

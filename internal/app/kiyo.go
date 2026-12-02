@@ -51,6 +51,7 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 					Model        string   `json:"model"`
 					Sensitivity  string   `json:"sensitivity"`
 					Max1080      bool     `json:"max1080"`
+					SkipCheck    bool     `json:"skipCheck,omitempty"`
 				}{Model: "kiyo-v4", Sensitivity: "normal", Max1080: true}
 				decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 				decoder.DisallowUnknownFields()
@@ -156,19 +157,20 @@ func archiveKiyo(ctx context.Context, history *jobHistory, upstream string) erro
 		}
 		terminal := job.Status == "done" || job.Status == "error" || job.Status == "skipped" || job.Status == "cancelled"
 		var output []byte
+		var logErr error
 		if terminal {
 			// shortcut: oversized logs stay on the worker, add streaming SQLite writes to archive them.
-			output, err = engineRequest(ctx, "GET", upstream+"/jobs/"+job.ID+"/log", 64<<20)
-			if err != nil {
-				failures = errors.Join(failures, err)
-				continue
+			output, logErr = engineRequest(ctx, "GET", upstream+"/jobs/"+job.ID+"/log", 64<<20)
+			if logErr != nil {
+				failures = errors.Join(failures, logErr)
+				output = nil
 			}
 		}
 		if err := history.save("kiyo", job.ID, job.Status, jobs[i], output, job.jobTimes); err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
-		if terminal {
+		if terminal && logErr == nil {
 			if _, err := engineRequest(ctx, "DELETE", upstream+"/jobs/"+job.ID, 8192); err != nil {
 				failures = errors.Join(failures, err)
 			} else if err := history.event("kiyo", job.ID, "engine_removed"); err != nil {

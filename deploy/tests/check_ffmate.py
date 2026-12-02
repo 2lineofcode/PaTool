@@ -1,30 +1,30 @@
 """Opt-in live smoke test: synthetic video only; removes its own files/tasks."""
 import json
 import subprocess
-import sys
 import time
-import urllib.request
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-base = (sys.argv[1] if len(sys.argv) > 1 else 'http://192.168.10.97:3001').rstrip('/')
 compose = ['docker', 'compose', '--env-file', '.env', '-f', 'deploy/compose.yaml']
 
 def inside(*args):
     return subprocess.check_output([*compose, 'exec', '-T', 'ffmate', *args], cwd=root, stderr=subprocess.STDOUT).decode()
 
+def request(path, payload=None, method=None):
+    args = ['curl', '--fail', '--silent', '--show-error', '--max-time', '15']
+    if method:
+        args.extend(['--request', method])
+    if payload is not None:
+        args.extend(['--header', 'Content-Type: application/json', '--data-binary', json.dumps(payload)])
+    return inside(*args, 'http://127.0.0.1:3000' + path)
+
 def api(path, payload=None, method=None):
-    data = None if payload is None else json.dumps(payload).encode()
-    request = urllib.request.Request(base + path, data=data, method=method,
-                                     headers={'Content-Type': 'application/json'} if data is not None else {})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        body = response.read()
-        return json.loads(body) if body else None
+    body = request(path, payload, method)
+    return json.loads(body) if body else None
 
 assert api('/health')['status'] == 'ok'
 for path in ['/ui/', '/swagger/index.html']:
-    with urllib.request.urlopen(base + path, timeout=10) as response:
-        assert response.status == 200
+    assert request(path)
 assert inside('id', '-u').strip() == '1000'
 directory = inside('mktemp', '-d', '/downloads/ffmate-smoke-XXXXXXXX').strip()
 assert directory.startswith('/downloads/ffmate-smoke-')

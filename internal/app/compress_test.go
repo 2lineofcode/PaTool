@@ -12,6 +12,65 @@ import (
 
 const testTaskID = "a15aad55-38b9-43d7-90f5-e87e96980d02"
 
+func TestArchiveCompressSavesTerminalStatusWhenReportMissing(t *testing.T) {
+	root, logs := t.TempDir(), t.TempDir()
+	auth, err := openAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { auth.db.Close() })
+	history := &jobHistory{auth.db}
+	if err := history.init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := history.save("compress", testTaskID, "RUNNING", compressionJob{ID: testTaskID, Status: "RUNNING"}, nil, jobTimes{}); err != nil {
+		t.Fatal(err)
+	}
+
+	const output = "movie-compress-gpu-h264.mp4"
+	task := ffmateTask{ID: testTaskID, Status: "DONE_SUCCESSFUL", Labels: []string{compressionLabel}}
+	task.Input.Raw, task.Output.Raw = "/downloads/movie.mp4", "/downloads/"+output
+	task.Metadata.CaptureLog = true
+	deleted := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/tasks":
+			json.NewEncoder(w).Encode([]ffmateTask{task})
+		case "DELETE /api/v1/tasks/" + testTaskID:
+			deleted <- struct{}{}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	if err := archiveCompress(t.Context(), history, root, upstream.URL, logs); err == nil || len(deleted) != 0 {
+		t.Fatalf("missing report: archive error %v, deleted %d", err, len(deleted))
+	}
+	jobs, err := history.list("compress")
+	var job compressionJob
+	if err != nil || len(jobs) != 1 || json.Unmarshal(jobs[0], &job) != nil || job.Status != "DONE_SUCCESSFUL" || job.HasLog {
+		t.Fatalf("missing report: jobs %s, error %v", jobs, err)
+	}
+
+	report := filepath.Join(logs, compressionReportFile(output))
+	if err := os.WriteFile(report, []byte("encode complete"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveCompress(t.Context(), history, root, upstream.URL, logs); err != nil || len(deleted) != 1 {
+		t.Fatalf("report available: archive error %v, deleted %d", err, len(deleted))
+	}
+	var archived []byte
+	err = auth.db.QueryRow("SELECT log FROM jobs WHERE engine='compress' AND id=?", testTaskID).Scan(&archived)
+	if err != nil || string(archived) != "encode complete" {
+		t.Fatalf("report available: archived %q, error %v", archived, err)
+	}
+	if _, err := os.Stat(report); !os.IsNotExist(err) {
+		t.Fatalf("archived report still on disk: %v", err)
+	}
+}
+
 func TestCompressionCommand(t *testing.T) {
 	for _, codec := range []string{"h264", "hevc", "av1"} {
 		command, err := compressionCommand(compressionOptions{Codec: codec, Quality: 28})

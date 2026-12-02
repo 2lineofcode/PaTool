@@ -17,7 +17,7 @@ const VideoPreview = lazy(() => import('@/components/video-preview').then(module
 import { JobTiming } from '@/components/job-timing'
 import type { JobTimes } from '@/components/job-timing'
 
-type Job = JobTimes & { sample?: { start: number; duration: number }; id: string; input: string; model: string; sensitivity: string; max1080: boolean; status: string; output: string; error: string; log: string }
+type Job = JobTimes & { sample?: { start: number; duration: number }; id: string; input: string; model: string; sensitivity: string; max1080: boolean; skipCheck?: boolean; status: string; output: string; error: string; log: string }
 const parent = (path: string) => path.split('/').slice(0, -1).join('/')
 const initialVideo = () => new URLSearchParams(location.search).get('video') ?? ''
 const status: Record<string, string> = { queued: 'Persiapan', running: 'Memproses', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan', error: 'Gagal', done: 'Selesai', skipped: 'Dilewati' }
@@ -30,9 +30,10 @@ export function KiyoPanel() {
   const outputConflict = useOutputConflict()
   const [video, setVideo] = useState(initialVideo)
   const [sampleStart, setSampleStart] = useState(0)
-  const [model, setModel] = useState('kiyo-v4')
-  const [sensitivity, setSensitivity] = useState('normal')
+  const [model, setModel] = useState('kiyo-ltx-v1')
+  const [sensitivity, setSensitivity] = useState('high')
   const [max1080, setMax1080] = useState(true)
+  const [skipCheck, setSkipCheck] = useState(true)
   const [jobs, setJobs] = useState<Job[]>([])
   const [deletedJobFiles, setDeletedJobFiles] = useState<Set<string>>(() => new Set())
   const [jobsLoaded, setJobsLoaded] = useState(false)
@@ -58,7 +59,7 @@ export function KiyoPanel() {
   async function submit(sample = false, from?: Job) {
     setBusy(true); setError('')
     try {
-      const job = await outputConflict.submit<Job>('/api/kiyo', { path: from?.input ?? video, model: from?.model ?? model, sensitivity: from?.sensitivity ?? sensitivity, max1080: from?.max1080 ?? max1080, ...(sample ? { sampleStart } : {}) })
+      const job = await outputConflict.submit<Job>('/api/kiyo', { path: from?.input ?? video, model: from?.model ?? model, sensitivity: from?.sensitivity ?? sensitivity, max1080: from?.max1080 ?? max1080, skipCheck: from ? from.skipCheck ?? false : skipCheck, ...(sample ? { sampleStart } : {}) })
       if (!job) return
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
     } catch (e) { setError(e instanceof Error ? e.message : 'Kiyo gagal dimulai.') }
@@ -81,6 +82,7 @@ export function KiyoPanel() {
       <label htmlFor="kiyo-model">Model</label><select id="kiyo-model" value={model} disabled={busy} onChange={event => setModel(event.target.value)}><option value="kiyo-v4">Kiyo v4 · Cepat</option><option value="kiyo-ltx-v1">Kiyo LTX v1 · Detail</option></select>
       <label htmlFor="kiyo-sensitivity">Sensitivitas</label><select id="kiyo-sensitivity" value={sensitivity} disabled={busy} onChange={event => setSensitivity(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select>
       <label className="kiyo-limit"><input type="checkbox" checked={max1080} disabled={busy} onChange={event => setMax1080(event.target.checked)} /> Batasi output ke 1080p</label>
+      <label className="kiyo-limit"><input type="checkbox" checked={skipCheck} disabled={busy} onChange={event => setSkipCheck(event.target.checked)} /> Lewati pemeriksaan awal</label>
       {model === 'kiyo-ltx-v1' && <p className="compress-hint">LTX lebih lambat pada GPU 12 GB. Persiapan pertama bisa lama.</p>}
       <div className="compress-sample-controls"><label htmlFor="kiyo-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="kiyo-sample-start" type="number" min={0} step={1} value={sampleStart} disabled={busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={!video || !!jobsError || busy || running || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(true)}>Sample 1 menit</Button></div></div>
       <Button type="submit" disabled={!video || !!jobsError || busy || running}>{busy ? 'Mengirim…' : running ? 'Sedang memproses…' : 'Jalankan'}</Button>
@@ -93,7 +95,7 @@ export function KiyoPanel() {
         return <article className="compress-job" data-kiyo-id={job.id} key={job.id} data-state={job.status}>
         <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{job.sample ? 'Sample · ' : ''}{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{status[job.status] ?? job.status}</Badge></div>
           <JobTiming job={job} />
-        <p className="compress-hint">{job.model} · {job.sensitivity}{job.max1080 ? ' · ≤1080p' : ''}</p>
+        <p className="compress-hint">{job.model} · {job.sensitivity}{job.max1080 ? ' · ≤1080p' : ''}{job.skipCheck ? ' · Pemeriksaan awal dilewati' : ''}</p>
         {job.sample && <p className="compress-hint">Sample maks. {job.sample.duration} dtk · Mulai {job.sample.start} dtk</p>}
         {active(job) && <div className="kiyo-progress" data-progress-stage={progress?.stage}>
           <div className="compress-job-heading"><span>Total (CLI) · {progress?.label ?? 'Menunggu laporan progres'}</span><span>{percent === undefined ? '—' : `${percent.toFixed(1)}%`}</span></div>

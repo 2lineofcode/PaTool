@@ -36,6 +36,7 @@ assert not services['kiyo-worker'].get('ports')
 assert services['kiyo-worker']['environment']['KUKKIRI_LOW_RAM'] == '1'
 assert {v['target'] for v in services['kiyo-worker']['volumes']} == {'/data', '/weights', '/downloads'}
 assert 'ffmate' in default_services
+assert not services['ffmate'].get('ports')
 assert services['ffmate']['gpus'] and services['ffmate']['user'] == '1000:1000'
 assert services['ffmate']['environment']['MAX_CONCURRENT_TASKS'] == '1'
 assert {v['target'] for v in services['ffmate']['volumes']} == {'/app/db', '/downloads', '/job-logs'}
