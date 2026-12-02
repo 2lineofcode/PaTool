@@ -14,13 +14,14 @@ import { UploadQueue, useUploadQueue } from '@/components/upload-queue'
 import { FileExplorer } from '@/components/file-explorer'
 import { JobLogPage } from '@/components/job-log-page'
 import { RecentJobs } from '@/components/recent-jobs'
+import { downloadBytes } from '@/lib/downloads'
 import { parsePage } from '@/lib/navigation'
 
 const HostTerminal = lazy(() => import('@/components/host-terminal'))
 
 type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number }
 type JobActivity = Record<string, { active: number; running: number }>
-type Snapshot = { services: Service[]; checkedAt: string }
+type Snapshot = { services: Service[]; checkedAt: string; downloadsBytes: number | null }
 const settings = { id: 'settings', name: 'Settings', icon: Settings01Icon } as const
 const navigation = [
   { id: 'home', name: 'Home', icon: Home01Icon },
@@ -161,7 +162,10 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
             <section aria-labelledby="home-apps">
               <h2 id="home-apps" className="home-section-heading">Aplikasi</h2>
               <div className="app-grid">{navigation.map(item => 'engine' in item && <a className="app-card" key={item.id} href={'#' + item.id}>
-                <div className="app-card-top"><span className="app-icon"><HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" /></span>{'service' in item && status(item.service)}</div>
+                <div className="app-card-top">
+                  <span className="app-icon"><HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" /></span>
+                  {'service' in item ? status(item.service) : <Badge variant="outline" className="status" title="Total ukuran file di Downloads">{data?.downloadsBytes == null ? '—' : downloadBytes(data.downloadsBytes)}</Badge>}
+                </div>
                 <div><h3>{item.name}</h3><p>{item.description}</p></div>
                 <div className="app-card-footer"><span>{item.engine}</span><HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></div>
               </a>)}</div>

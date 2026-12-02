@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -48,11 +51,43 @@ func probe(ctx context.Context, url string) (bool, int64) {
 }
 
 type snapshot struct {
-	Services  []service `json:"services"`
-	CheckedAt time.Time `json:"checkedAt"`
+	Services       []service `json:"services"`
+	CheckedAt      time.Time `json:"checkedAt"`
+	DownloadsBytes *int64    `json:"downloadsBytes"`
 }
 
-func statusHandler(items []service) http.HandlerFunc {
+func downloadsSize(ctx context.Context, directory string) *int64 {
+	var total int64
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if os.IsNotExist(err) && path != directory {
+			return nil // A download can be moved or deleted during the walk.
+		}
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	return &total
+}
+
+func statusHandler(items []service, directory string) http.HandlerFunc {
 	var mu sync.Mutex
 	var cached snapshot
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +96,12 @@ func statusHandler(items []service) http.HandlerFunc {
 		if time.Since(cached.CheckedAt) > 15*time.Second {
 			results := append([]service(nil), items...)
 			var wg sync.WaitGroup
+			var size *int64
+			wg.Go(func() {
+				ctx, cancel := context.WithTimeout(r.Context(), client.Timeout)
+				defer cancel()
+				size = downloadsSize(ctx, directory)
+			})
 			for i := range results {
 				wg.Add(1)
 				go func(i int) {
@@ -69,7 +110,7 @@ func statusHandler(items []service) http.HandlerFunc {
 				}(i)
 			}
 			wg.Wait()
-			cached = snapshot{results, time.Now().UTC()}
+			cached = snapshot{Services: results, CheckedAt: time.Now().UTC(), DownloadsBytes: size}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

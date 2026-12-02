@@ -62,7 +62,7 @@ func newServer(dist fs.FS, history *jobHistory, logDirectory string, subtitle *s
 	mux.HandleFunc("GET /api/files/stream", filesHandler("/host/disk", "stream"))
 	mux.HandleFunc("GET /api/files/download", filesHandler("/host/disk", "download"))
 	mux.HandleFunc("GET /api/metrics", metricsHandler())
-	mux.HandleFunc("GET /api/services", statusHandler(services))
+	mux.HandleFunc("GET /api/services", statusHandler(services, "/host/disk"))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.Handle("/", http.FileServer(http.FS(dist)))
 	server := &http.Server{Addr: "0.0.0.0:8080", Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
