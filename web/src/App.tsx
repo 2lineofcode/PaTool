@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, ArrowUpRight01Icon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, ArrowUpRight01Icon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ServerFooter } from '@/components/server-footer'
@@ -14,6 +15,8 @@ import { FileExplorer } from '@/components/file-explorer'
 import { JobLogPage } from '@/components/job-log-page'
 import { RecentJobs } from '@/components/recent-jobs'
 import { parsePage } from '@/lib/navigation'
+
+const HostTerminal = lazy(() => import('@/components/host-terminal'))
 
 type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number }
 type JobActivity = Record<string, { active: number; running: number }>
@@ -31,6 +34,7 @@ const navigation = [
 
 export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
  const [loggingOut, setLoggingOut] = useState(false)
+  const [terminalOpen, setTerminalOpen] = useState(false)
   const [hash, setHash] = useState(() => location.hash)
   const page = parsePage(hash)
   const uploads = useUploadQueue()
@@ -115,18 +119,37 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
       <div className="workspace-body">
         <header className="topbar">
           <div className="page-title"><a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span><h1>{selected.name}</h1></div>
-          <Button variant="ghost" size="icon" aria-label="Keluar" title="Keluar" disabled={loggingOut} onClick={async () => {
-            setLoggingOut(true)
-            try {
-              await onLogout()
-            } catch (e) {
-              setError(e instanceof Error ? e.message : 'Logout gagal.')
-            } finally {
-              setLoggingOut(false)
-            }
-          }}>
-            <HugeiconsIcon icon={Logout01Icon} size={18} aria-hidden="true" />
-          </Button>
+          <div className="flex items-center gap-1">
+            <Dialog.Root open={terminalOpen} onOpenChange={setTerminalOpen}>
+              <Dialog.Trigger asChild>
+                <Button variant="ghost" size="icon" aria-label="Terminal" title="Terminal"><HugeiconsIcon icon={TerminalIcon} size={18} aria-hidden="true" /></Button>
+              </Dialog.Trigger>
+              <Dialog.Portal>
+                <Dialog.Overlay className="file-dialog-overlay" />
+                <Dialog.Content className="fixed inset-y-0 right-0 z-[81] flex w-[min(56rem,90vw)] flex-col gap-4 border-l border-border bg-background p-5 shadow-xl" aria-describedby={undefined} onEscapeKeyDown={event => {
+                  if (event.target instanceof HTMLElement && event.target.closest('.xterm')) event.preventDefault()
+                }}>
+                  <div className="flex items-center justify-between">
+                    <Dialog.Title className="font-semibold">Terminal server</Dialog.Title>
+                    <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Tutup terminal"><HugeiconsIcon icon={Cancel01Icon} size={18} aria-hidden="true" /></Button></Dialog.Close>
+                  </div>
+                  {terminalOpen && <Suspense fallback={<p role="status">Memuat terminal…</p>}><HostTerminal /></Suspense>}
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+            <Button variant="ghost" size="icon" aria-label="Keluar" title="Keluar" disabled={loggingOut} onClick={async () => {
+              setLoggingOut(true)
+              try {
+                await onLogout()
+              } catch (e) {
+                setError(e instanceof Error ? e.message : 'Logout gagal.')
+              } finally {
+                setLoggingOut(false)
+              }
+            }}>
+              <HugeiconsIcon icon={Logout01Icon} size={18} aria-hidden="true" />
+            </Button>
+          </div>
         </header>
         <main aria-label={selected.name}>
           {error && <div className="error" role="alert"><HugeiconsIcon icon={CancelCircleIcon} size={18} /><span>{error}</span><Button variant="ghost" onClick={() => void refresh()} disabled={refreshing}>Coba lagi</Button></div>}
@@ -155,7 +178,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
             </div>
           </div>}
           {/* Keep theme synchronization active on every page. */}
-          <div hidden={page !== 'settings'}><SettingsPanel /></div>
+          <div hidden={page !== 'settings'}><SettingsPanel active={page === 'settings'} /></div>
           {page === 'download' && <DownloadPanel />}
           {page === 'subtitle' && <SubtitlePanel whisperLink={serviceLink('whisper', 'Buka Whisper')} />}
           {page === 'compress' && <CompressPanel />}

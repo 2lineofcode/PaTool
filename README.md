@@ -30,6 +30,12 @@ Password disimpan sebagai PBKDF2-SHA256 600000 iterasi dengan salt acak, sesi se
 
 Login ini khusus Patool. Port langsung Whisper dan aplikasi lain tetap mengikuti auth masing-masing. Listener saat ini HTTP: gunakan jaringan tepercaya/Tailscale, atau HTTPS reverse proxy untuk koneksi publik. Cookie Secure aktif pada koneksi TLS langsung; forwarded headers tidak dipercaya otomatis. Backup `.appdata` sebagai data rahasia (berisi hash kredensial dan sesi).
 
+## Terminal server
+
+Ikon terminal di sebelah tombol Keluar membuka panel SSH ke host. Masuk ke dashboard lewat alamat IPv4 Tailscale server, masukkan kata sandi akun SSH, lalu klik **Hubungkan**. Tombol **Putuskan** atau menutup panel mengakhiri sesi.
+
+Terminal aktif setelah empat variabel `PATOOL_TERMINAL_*` diisi di `.env`. Gunakan akun SSH non-root yang sudah ada, alamat SSH yang bisa dijangkau container Patool, dan public host key dari server SSH (misalnya isi `/etc/ssh/ssh_host_ed25519_key.pub`). Kata sandi SSH dimasukkan saat membuka sesi. Buka dashboard langsung lewat Tailscale agar koneksi browser terenkripsi oleh tunnel dan IP klien bisa diperiksa oleh Patool.
+
 ## Jalankan stack
 
 Prasyarat: Docker Engine, Docker Compose dengan dukungan `gpus`, NVIDIA driver dan NVIDIA Container Toolkit, serta Make. Port dashboard (`PATOOL_PORT`, default 8080) dan port 9000 serta 9001 harus tersedia. Semua listener publik di-bind ke `0.0.0.0`.

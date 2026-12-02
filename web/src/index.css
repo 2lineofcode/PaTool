@@ -74,13 +74,26 @@
 .mini-sidebar nav a:hover .nav-label, .mini-sidebar nav a:focus-visible .nav-label { opacity: 1; }
 .sidebar-theme { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
 .sidebar-theme button { min-width: 44px; min-height: 44px; }
-.settings-panel { display: flex; flex-direction: column; gap: 24px; }
-.settings-section { border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--card-foreground); }
-.settings-section > h2 { padding: 12px 20px; border-bottom: 1px solid var(--border); border-radius: 12px 12px 0 0; background: var(--secondary); font-size: 13px; color: var(--muted-foreground); }
+.settings-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.settings-section { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--card-foreground); }
+.settings-section:last-child { grid-column: 1 / -1; }
+.settings-heading { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 20px; border-bottom: 1px solid var(--border); }
+.settings-heading > svg { color: var(--muted-foreground); flex-shrink: 0; }
+.settings-heading h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.settings-read-only { margin-left: auto; color: var(--muted-foreground); }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 20px; }
 .settings-row h3 { margin: 0; font-size: 14px; font-weight: 500; }
 .settings-row p { margin: 4px 0 0; font-size: 13px; color: var(--muted-foreground); }
 .settings-row > button { flex-shrink: 0; }
+.settings-message { padding: 14px 20px; color: var(--muted-foreground); font-size: 13px; }
+.settings-environment { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.settings-environment th, .settings-environment td { padding: 9px 20px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.settings-environment thead { background: var(--secondary); color: var(--muted-foreground); }
+.settings-environment th:first-child { width: 38%; }
+.settings-environment tbody tr + tr { border-top: 1px solid var(--border); }
+.settings-environment tbody th { font-weight: 500; }
+.settings-environment tbody td { color: var(--muted-foreground); }
+.settings-environment code { white-space: pre-wrap; }
 .workspace-body { min-width: 0; flex: 1; display: flex; flex-direction: column; padding-inline: var(--space-lg); }
 .topbar { height: 56px; display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); border-bottom: 1px solid var(--border); }
 .page-title { display: flex; align-items: center; gap: var(--space-md); }

@@ -358,7 +358,18 @@ func NewAuthenticatedServer(dist fs.FS, directory string) (*http.Server, error) 
 		return nil, err
 	}
 	server := newServer(dist, history, "/job-logs", subtitle)
-	server.Handler = a.protect(server.Handler)
+	terminal := loadHostTerminal()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/settings/environment", settingsEnvironment)
+	mux.HandleFunc("GET /api/terminal", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]bool{"available": terminal.allows(r)})
+	})
+	mux.HandleFunc("GET /api/terminal/connect", func(w http.ResponseWriter, r *http.Request) {
+		terminal.connect(w, r, func() bool { return a.username(r) != "" })
+	})
+	mux.Handle("/", server.Handler)
+	server.Handler = a.protect(mux)
 	server.RegisterOnShutdown(func() { a.db.Close() })
 	return server, nil
 }
