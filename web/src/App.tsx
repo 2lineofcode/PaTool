@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ServerFooter } from '@/components/server-footer'
@@ -21,7 +21,7 @@ import { parsePage } from '@/lib/navigation'
 
 const HostTerminal = lazy(() => import('@/components/host-terminal'))
 
-type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number; version?: string }
+type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number; version?: string; queueEnabled?: boolean }
 type JobActivity = Record<string, { active: number; running: number }>
 type Snapshot = { services: Service[]; checkedAt: string; downloadsBytes: number | null }
 const settings = { id: 'settings', name: 'Settings', icon: Settings01Icon } as const
@@ -31,6 +31,7 @@ const navigation = [
   { id: 'subtitle', name: 'Subtitle', icon: SubtitleIcon, service: 'whisper', engine: 'Whisper ASR', description: 'Transkripsi dan terjemahan' },
   { id: 'compress', name: 'Compress', icon: Layers01Icon, service: 'ffmate', engine: 'FFmate', description: 'Kompres video dan buat sampel' },
   { id: 'kiyo', name: 'Kiyo / LTX', icon: Video01Icon, service: 'kiyo', engine: 'Kukkiri', description: 'Restorasi video' },
+  { id: 'keep', name: 'Restorasi wajah', icon: UserCircleIcon, service: 'restore', engine: 'CodeFormer', description: 'Perbaiki detail wajah di foto' },
   { id: 'files', name: 'Files', icon: FolderOpenIcon, engine: 'Patool', description: 'Kelola file di server' },
 ] as const
 
@@ -87,6 +88,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const mounted = useRef(false)
+  const main = useRef<HTMLElement>(null)
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true)
     try {
@@ -106,6 +108,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
     return () => { mounted.current = false; controller.abort(); clearInterval(timer) }
   }, [refresh])
   const all = data?.services ?? []
+  const kiyo = all.find(service => service.id === 'kiyo')
   const selected = page === 'log' ? { name: 'Lihat log' } : page === 'settings' ? settings : navigation.find(item => item.id === page)!
   function status(id?: string) {
     const service = all.find(s => s.id === id)
@@ -114,7 +117,20 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   }
   return (
     <div className="workspace-shell">
-      <aside className="mini-sidebar">
+      <aside className="mini-sidebar" onKeyDown={event => {
+        if (!(event.target instanceof HTMLAnchorElement) || event.altKey || event.ctrlKey || event.metaKey) return
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          const links = Array.from(event.currentTarget.querySelectorAll('a'))
+          const index = links.indexOf(event.target)
+          if (index < 0) return
+          event.preventDefault()
+          links[index + (event.key === 'ArrowUp' ? -1 : 1)]?.focus()
+        } else if (event.key === 'ArrowRight' && event.target.getAttribute('aria-current') === 'page') {
+          event.preventDefault()
+          const target = main.current?.querySelector<HTMLElement>('.file-context-area') ?? main.current
+          target?.focus()
+        }
+      }}>
         <a className="sidebar-logo" href="#home" aria-label="Patool Home"><HugeiconsIcon icon={ClapperboardIcon} size={23} /></a>
         <nav aria-label="Menu utama">{navigation.map(item => {
           const activity = activeJobs[item.id]
@@ -167,7 +183,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
             </Button>
           </div>
         </header>
-        <main aria-label={selected.name}>
+        <main ref={main} tabIndex={-1} aria-label={selected.name}>
           {error && <div className="error" role="alert"><HugeiconsIcon icon={CancelCircleIcon} size={18} /><span>{error}</span><Button variant="ghost" onClick={() => void refresh()} disabled={refreshing}>Coba lagi</Button></div>}
           {page === 'home' && <div className="home-dashboard">
             <section className="home-services" aria-label="Status layanan">
@@ -185,7 +201,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
                     {'service' in item ? status(item.service) : <Badge variant="outline" className="status" title="Total ukuran file di Downloads">{data?.downloadsBytes == null ? '—' : downloadBytes(data.downloadsBytes)}</Badge>}
                   </div>
                   <div><h3>{item.name}</h3><p>{item.description}</p></div>
-                  <div className="app-card-footer"><span>{item.engine}{version && ` · ${version}`}</span><HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></div>
+                  <div className="app-card-footer"><span>{item.engine}{version && ` · ${item.id === 'keep' ? version.slice(0, 12) : version}`}</span><HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></div>
                 </a>
               })}</div>
             </section>
@@ -205,7 +221,8 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
           {(page === 'download' || (keepBrowserConnected && browserOpened)) && <div hidden={page !== 'download'}><DownloadPanel /></div>}
           {page === 'subtitle' && <SubtitlePanel />}
           {page === 'compress' && <CompressPanel />}
-          {page === 'kiyo' && <KiyoPanel />}
+          {page === 'kiyo' && <KiyoPanel workerOnline={kiyo?.online} queueEnabled={kiyo?.queueEnabled === true} />}
+          {page === 'keep' && <KiyoPanel key="keep" restore workerOnline={all.find(service => service.id === 'restore')?.online} />}
           {page === 'log' && <JobLogPage key={hash} query={hash.split('?')[1] ?? ''} />}
           {page === 'files' && <FileExplorer enqueueUpload={uploads.enqueue} uploadRevision={uploads.revision} />}
         </main>

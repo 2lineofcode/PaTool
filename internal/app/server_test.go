@@ -17,7 +17,7 @@ func TestServerFrontendHealthAndMutationProtection(t *testing.T) {
 			t.Fatalf("%s: %d %s", test.path, response.Code, response.Body.String())
 		}
 	}
-	for _, path := range []string{"/api/files/upload", "/api/files/action", "/api/compress", "/api/compress/presets", "/api/compress/presets/a15aad55-38b9-43d7-90f5-e87e96980d02/remove", "/api/compress/a15aad55-38b9-43d7-90f5-e87e96980d02/remove", "/api/compress/a15aad55-38b9-43d7-90f5-e87e96980d02/cancel", "/api/subtitles", "/api/kiyo", "/api/kiyo/0123456789abcdef0123456789abcdef/cancel"} {
+	for _, path := range []string{"/api/files/upload", "/api/files/action", "/api/compress", "/api/compress/presets", "/api/compress/presets/a15aad55-38b9-43d7-90f5-e87e96980d02/remove", "/api/compress/a15aad55-38b9-43d7-90f5-e87e96980d02/remove", "/api/compress/a15aad55-38b9-43d7-90f5-e87e96980d02/cancel", "/api/subtitles", "/api/subtitles/example/cancel", "/api/kiyo", "/api/kiyo/0123456789abcdef0123456789abcdef/cancel"} {
 		request := httptest.NewRequest("POST", path, strings.NewReader("{}"))
 		request.Header.Set("Sec-Fetch-Site", "cross-site")
 		response := httptest.NewRecorder()

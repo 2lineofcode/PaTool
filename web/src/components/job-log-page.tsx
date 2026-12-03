@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
-const panels = { compress: 'Compress', subtitle: 'Subtitle', kiyo: 'Kiyo / LTX' } as const
+const panels = { compress: 'Compress', subtitle: 'Subtitle', kiyo: 'Kiyo / LTX', keep: 'Restorasi wajah' } as const
 
 export function JobLogPage({ query }: { query: string }) {
   const params = new URLSearchParams(query)

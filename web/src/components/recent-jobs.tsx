@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight01Icon, Layers01Icon, SubtitleIcon, Video01Icon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, Layers01Icon, SubtitleIcon, UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Badge } from '@/components/ui/badge'
 import { compressStatus } from '@/lib/compression'
 import { subtitleJobStatus } from '@/lib/subtitle-jobs'
 
-type Job = { id: string; engine: 'compress' | 'subtitle' | 'kiyo'; input: string; status: string; at: number }
-const icons = { compress: Layers01Icon, subtitle: SubtitleIcon, kiyo: Video01Icon }
-const labels = { compress: 'Compress', subtitle: 'Subtitle', kiyo: 'Kiyo / LTX' }
+type Job = { id: string; engine: 'compress' | 'subtitle' | 'kiyo' | 'keep'; input: string; status: string; at: number }
+const icons = { compress: Layers01Icon, subtitle: SubtitleIcon, kiyo: Video01Icon, keep: UserCircleIcon }
+const labels = { compress: 'Compress', subtitle: 'Subtitle', kiyo: 'Kiyo / LTX', keep: 'Restorasi wajah' }
+const restorationStatus = { queued: 'Antre', running: 'Memproses', cancelling: 'Membatalkan', cancelled: 'Dibatalkan', done: 'Selesai', error: 'Gagal', skipped: 'Dilewati' }
 const statuses: Record<Job['engine'], Record<string, string>> = {
   compress: compressStatus,
   subtitle: subtitleJobStatus,
-  kiyo: { queued: 'Antre', running: 'Memproses', cancelling: 'Membatalkan', cancelled: 'Dibatalkan', done: 'Selesai', error: 'Gagal', skipped: 'Dilewati' },
+  kiyo: restorationStatus,
+  keep: restorationStatus,
 }
 
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' })

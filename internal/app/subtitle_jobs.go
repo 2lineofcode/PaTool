@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 var subtitleMedia = regexp.MustCompile(`(?i)\.(mp4|mkv|mov|webm|m4v|avi|ts|mpg|mpeg|ogv|mp3|wav|flac|m4a|aac|ogg|opus|aiff)$`)
@@ -26,7 +28,8 @@ var subtitleCue = regexp.MustCompile(`(?m)^\d+\r?\n\d{2,}:\d{2}:\d{2},\d{3} --> 
 type subtitleJob struct {
 	jobTimes
 	ID           string `json:"id"`
-	OutputPolicy string `json:"-"`
+	OutputPolicy string `json:"outputPolicy,omitempty"`
+	Target       string `json:"target,omitempty"`
 	Input        string `json:"input"`
 	Language     string `json:"language"`
 	Mode         string `json:"mode"`
@@ -102,15 +105,57 @@ func (s *subtitleJobs) persist(job subtitleJob, output []byte) {
 func (s *subtitleJobs) retryHistory(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.pending) == 0 {
-		return nil
-	}
-	for _, job := range s.jobs {
-		if output, pending := s.pending[job.ID]; pending {
-			s.persist(job, output)
+	if len(s.pending) > 0 {
+		for _, job := range s.jobs {
+			if output, pending := s.pending[job.ID]; pending {
+				s.persist(job, output)
+			}
 		}
 	}
+	s.startNext()
 	return nil
+}
+
+// startNext is called with mu held; the slice stores the latest submission first.
+func (s *subtitleJobs) startNext() {
+	if s.busy {
+		return
+	}
+	for i := len(s.jobs) - 1; i >= 0; i-- {
+		job := s.jobs[i]
+		if job.Status != "queued" {
+			continue
+		}
+		job.Status = "uploading"
+		job.StartedAt = time.Now().UnixMilli()
+		if s.history != nil {
+			if err := s.history.save("subtitle", job.ID, job.Status, job, nil, job.jobTimes); err != nil {
+				log.Printf("subtitle start %s: %v", job.ID, err)
+				return
+			}
+		}
+		s.jobs[i] = job
+		s.busy = true
+		go s.run(job)
+		return
+	}
+}
+
+func (s *subtitleJobs) occupiedOutputs() map[string]bool {
+	occupied := make(map[string]bool)
+	for _, job := range s.jobs {
+		if job.Status == "queued" || job.Status == "uploading" || job.Status == "processing" {
+			occupied[job.Target] = true
+		}
+	}
+	return occupied
+}
+
+func (job subtitleJob) outputTask() string {
+	if job.Mode == "original" && job.Language != "auto" {
+		return "sub-" + job.Language
+	}
+	return "sub-" + job.Mode
 }
 
 func (s *subtitleJobs) update(id string, update func(*subtitleJob)) {
@@ -139,6 +184,35 @@ func (s *subtitleJobs) remove(w http.ResponseWriter, r *http.Request) {
 	delete(s.pending, id)
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"ok":true}`))
+}
+
+func (s *subtitleJobs) cancel(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, job := range s.jobs {
+		if job.ID != r.PathValue("id") {
+			continue
+		}
+		if job.Status != "queued" && job.Status != "cancelled" {
+			http.Error(w, "Hanya subtitle yang masih menunggu bisa dibatalkan.", http.StatusConflict)
+			return
+		}
+		if job.Status == "queued" {
+			job.Status, job.FinishedAt = "cancelled", time.Now().UnixMilli()
+			if s.history != nil {
+				if err := s.history.save("subtitle", job.ID, job.Status, job, nil, job.jobTimes); err != nil {
+					http.Error(w, "Pembatalan gagal disimpan.", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			s.jobs[i] = job
+			s.startNext()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"ok":true}`))
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func (s *subtitleJobs) handler(w http.ResponseWriter, r *http.Request) {
@@ -176,54 +250,34 @@ func (s *subtitleJobs) handler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Downloads tidak tersedia.", 503)
 		return
 	}
-	file, err := root.Open(input.Path)
+	defer root.Close()
+	info, err := root.Stat(input.Path)
 	if err != nil {
-		root.Close()
 		http.Error(w, "File tidak tersedia.", 404)
 		return
 	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		file.Close()
-		root.Close()
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		http.Error(w, "Pilih file audio/video yang tidak kosong.", 400)
 		return
 	}
-	language := input.Mode
-	if language == "original" && input.Language != "auto" {
-		language = input.Language
-	}
-	if _, err := selectOutput(root, input.Path, "sub-"+language, ".srt", input.OutputPolicy, nil); err != nil {
-		file.Close()
-		root.Close()
-		outputError(w, err)
-		return
-	}
-	job := subtitleJob{ID: rand.Text(), OutputPolicy: input.OutputPolicy, Input: input.Path, Language: input.Language, Mode: input.Mode, Status: "uploading", Size: info.Size(), jobTimes: jobTimes{StartedAt: time.Now().UnixMilli()}}
+	job := subtitleJob{ID: rand.Text(), OutputPolicy: input.OutputPolicy, Input: input.Path, Language: input.Language, Mode: input.Mode, Status: "queued", Size: info.Size()}
 	s.mu.Lock()
-	if s.busy {
+	job.Target, err = selectOutput(root, job.Input, job.outputTask(), ".srt", job.OutputPolicy, s.occupiedOutputs())
+	if err != nil {
 		s.mu.Unlock()
-		file.Close()
-		root.Close()
-		http.Error(w, "Masih ada proses subtitle yang berjalan.", 409)
+		outputError(w, err)
 		return
 	}
 	if s.history != nil {
 		if err := s.history.save("subtitle", job.ID, job.Status, job, nil, job.jobTimes); err != nil {
 			s.mu.Unlock()
-			file.Close()
-			root.Close()
 			http.Error(w, "Riwayat subtitle tidak bisa disimpan.", 503)
 			return
 		}
 	}
-	s.busy = true
 	s.jobs = append([]subtitleJob{job}, s.jobs...)
-	if s.history == nil && len(s.jobs) > 20 {
-		s.jobs = s.jobs[:20]
-	}
+	s.startNext()
 	s.mu.Unlock()
-	go s.run(job, root, file)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(202)
 	json.NewEncoder(w).Encode(job)
@@ -241,9 +295,7 @@ func (r subtitleReader) Read(buffer []byte) (int, error) {
 	}
 	return n, err
 }
-func (s *subtitleJobs) run(job subtitleJob, root *os.Root, file *os.File) {
-	defer root.Close()
-	defer file.Close()
+func (s *subtitleJobs) run(job subtitleJob) {
 	var failure error
 	var engineLog []byte
 	defer func() {
@@ -259,7 +311,26 @@ func (s *subtitleJobs) run(job subtitleJob, root *os.Root, file *os.File) {
 				s.persist(s.jobs[i], engineLog)
 			}
 		}
+		s.startNext()
 	}()
+	root, err := os.OpenRoot(s.directory)
+	if err != nil {
+		failure = fmt.Errorf("Downloads tidak tersedia.")
+		return
+	}
+	defer root.Close()
+	file, err := root.OpenFile(job.Input, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		failure = fmt.Errorf("File sumber tidak tersedia.")
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		failure = fmt.Errorf("File sumber harus berupa audio/video yang tidak kosong.")
+		return
+	}
+	s.update(job.ID, func(j *subtitleJob) { j.Size = info.Size() })
 	endpoint, field := s.asr+"/asr", "audio_file"
 	if job.Mode == "id" {
 		endpoint, field = s.bridge+"/jp-to-id", "file"
@@ -332,17 +403,30 @@ func (s *subtitleJobs) run(job subtitleJob, root *os.Root, file *os.File) {
 		failure = fmt.Errorf("Hasil bukan SRT valid atau melebihi 5 MiB.")
 		return
 	}
-	language := job.Mode
-	if language == "original" && job.Language != "auto" {
-		language = job.Language
+	output := job.Target
+	if job.OutputPolicy == "overwrite" {
+		info, err := root.Lstat(output)
+		if (err == nil && !info.Mode().IsRegular()) || (err != nil && !os.IsNotExist(err)) {
+			failure = fmt.Errorf("File hasil berubah saat menunggu dan tidak bisa ditimpa.")
+			return
+		}
 	}
-	output, err := selectOutput(root, job.Input, "sub-"+language, ".srt", job.OutputPolicy, nil)
 	for err == nil {
 		err = saveOutput(root, path.Dir(job.Input), path.Base(output), bytes.NewReader(data), job.OutputPolicy == "overwrite")
 		if !os.IsExist(err) || job.OutputPolicy == "ask" {
 			break
 		}
-		output, err = selectOutput(root, job.Input, "sub-"+language, ".srt", job.OutputPolicy, nil)
+		s.mu.Lock()
+		output, err = selectOutput(root, job.Input, job.outputTask(), ".srt", job.OutputPolicy, s.occupiedOutputs())
+		if err == nil {
+			for i := range s.jobs {
+				if s.jobs[i].ID == job.ID {
+					s.jobs[i].Target = output
+					break
+				}
+			}
+		}
+		s.mu.Unlock()
 	}
 	if err != nil {
 		failure = fmt.Errorf("Gagal menyimpan SRT. Periksa izin folder atau ruang disk.")

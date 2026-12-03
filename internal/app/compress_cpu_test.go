@@ -40,7 +40,7 @@ func TestCPUCompressionPreset(t *testing.T) {
 		}
 	}
 	legacy, err := normalizeCompression(compressionOptions{Codec: "hevc", Quality: 30})
-	if err != nil || legacy.Engine != "gpu" {
+	if err != nil || legacy.Engine != "gpu" || legacy.Container != "mp4" {
 		t.Fatal(legacy, err)
 	}
 }

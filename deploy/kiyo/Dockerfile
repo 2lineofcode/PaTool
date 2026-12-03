@@ -6,7 +6,7 @@ RUN (getent group "$PATOOL_GID" >/dev/null || groupadd -g "$PATOOL_GID" patool-r
 USER ${PATOOL_UID}:${PATOOL_GID}
 
 FROM runtime AS worker
-COPY api.py /opt/patool-kiyo/api.py
+COPY video-worker/api.py /opt/video-worker/api.py
 EXPOSE 9010
-ENTRYPOINT ["python3", "/opt/patool-kiyo/api.py"]
+ENTRYPOINT ["python3", "/opt/video-worker/api.py"]
 CMD []

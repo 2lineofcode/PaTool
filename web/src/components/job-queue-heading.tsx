@@ -3,7 +3,7 @@ import { Checkbox } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Tick02Icon } from '@hugeicons/core-free-icons'
 
-export function useHideCompleted(queue: 'subtitle' | 'compress' | 'kiyo') {
+export function useHideCompleted(queue: 'subtitle' | 'compress' | 'kiyo' | 'keep') {
   return useStoredPreference(`patool-hide-completed-${queue}`, false)
 }
 

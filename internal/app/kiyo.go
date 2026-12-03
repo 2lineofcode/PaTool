@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -17,15 +19,15 @@ import (
 var kiyoJobID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func kiyoHandler(upstream string) http.HandlerFunc {
-	return kiyoWithHistory(upstream, nil)
+	return videoJobsHandler("kiyo", upstream, nil)
 }
 
-func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
+func videoJobsHandler(engine, upstream string, history *jobHistory) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && history != nil {
-			jobs, err := history.list("kiyo")
+			jobs, err := history.list(engine)
 			if err != nil {
-				http.Error(w, "Riwayat Kiyo tidak bisa dibaca.", 503)
+				http.Error(w, "Riwayat video tidak bisa dibaca.", 503)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -52,7 +54,11 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 					Sensitivity  string   `json:"sensitivity"`
 					Max1080      bool     `json:"max1080"`
 					SkipCheck    bool     `json:"skipCheck,omitempty"`
+					Fidelity     *float64 `json:"fidelity,omitempty"`
 				}{Model: "kiyo-v4", Sensitivity: "normal", Max1080: true}
+				if engine == "keep" {
+					input.Model, input.Max1080 = "codeformer", false
+				}
 				decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 				decoder.DisallowUnknownFields()
 				if err := decoder.Decode(&input); err != nil {
@@ -63,8 +69,22 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 					http.Error(w, "Detik mulai sample tidak valid.", 400)
 					return
 				}
-				if !validFilePath(input.Path) || !videoExtensions[strings.ToLower(path.Ext(input.Path))] || (input.Model != "kiyo-v4" && input.Model != "kiyo-ltx-v1") || (input.Sensitivity != "normal" && input.Sensitivity != "low" && input.Sensitivity != "high") {
-					http.Error(w, "Video, model, atau opsi Kiyo tidak valid.", 400)
+				ext := strings.ToLower(path.Ext(input.Path))
+				photo := input.Model == "codeformer"
+				validFormat := videoExtensions[ext]
+				if photo {
+					validFormat = ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp"
+				}
+				if !validFilePath(input.Path) || !validFormat || (!photo && input.Model != "kiyo-v4" && input.Model != "kiyo-ltx-v1") || (input.Sensitivity != "normal" && input.Sensitivity != "low" && input.Sensitivity != "high") {
+					http.Error(w, "File, model, atau opsi restorasi tidak valid.", 400)
+					return
+				}
+				if (engine == "keep") != photo {
+					http.Error(w, "Model tidak tersedia di layanan ini.", 400)
+					return
+				}
+				if photo != (input.Fidelity != nil) || (photo && (*input.Fidelity < 0 || *input.Fidelity > 1 || input.SampleStart != nil)) {
+					http.Error(w, "Opsi CodeFormer tidak valid.", 400)
 					return
 				}
 				encoded, _ := json.Marshal(input)
@@ -73,7 +93,7 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 		}
 		request, err := http.NewRequestWithContext(r.Context(), method, upstream+endpoint, body)
 		if err != nil {
-			http.Error(w, "Worker Kiyo tidak tersedia.", 502)
+			http.Error(w, "Worker video tidak tersedia.", 502)
 			return
 		}
 		if body != nil {
@@ -81,13 +101,13 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 		}
 		response, err := client.Do(request)
 		if err != nil {
-			http.Error(w, "Worker Kiyo tidak bisa dihubungi.", 502)
+			http.Error(w, "Worker fitur ini sedang offline.", 502)
 			return
 		}
 		defer response.Body.Close()
 		data, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 		if err != nil || len(data) > 1<<20 || !json.Valid(data) {
-			http.Error(w, "Respons worker Kiyo tidak valid.", 502)
+			http.Error(w, "Respons worker video tidak valid.", 502)
 			return
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -103,7 +123,7 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 			}
 			_ = json.Unmarshal(data, &result)
 			if result.Error == "" {
-				result.Error = "Worker Kiyo gagal memproses permintaan."
+				result.Error = "Worker video gagal memproses permintaan."
 			}
 			code := response.StatusCode
 			if code != 400 && code != 404 && code != 409 {
@@ -116,17 +136,17 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		if history != nil {
 			if id := r.PathValue("id"); id != "" {
-				if err := history.event("kiyo", id, "cancel_requested"); err != nil {
+				if err := history.event(engine, id, "cancel_requested"); err != nil {
 					http.Error(w, "Cancel dikirim, riwayat gagal disimpan.", 503)
 					return
 				}
 			} else {
 				var job struct{ ID, Status string }
 				if err := json.Unmarshal(data, &job); err != nil || !kiyoJobID.MatchString(job.ID) {
-					http.Error(w, "Respons job Kiyo tidak valid.", 502)
+					http.Error(w, "Respons job video tidak valid.", 502)
 					return
 				}
-				if err := history.event("kiyo", job.ID, "submitted"); err != nil {
+				if err := history.submitted(engine, job.ID, job.Status, data); err != nil {
 					http.Error(w, "Job dikirim, riwayat gagal disimpan.", 503)
 					return
 				}
@@ -137,9 +157,14 @@ func kiyoWithHistory(upstream string, history *jobHistory) http.HandlerFunc {
 	}
 }
 
-func archiveKiyo(ctx context.Context, history *jobHistory, upstream string) error {
+func archiveVideoJobs(ctx context.Context, history *jobHistory, upstream string, optional bool) error {
 	data, err := engineRequest(ctx, "GET", upstream+"/jobs", 8<<20)
 	if err != nil {
+		var requestErr *url.Error
+		var networkErr net.Error
+		if optional && errors.As(err, &requestErr) && errors.As(requestErr.Err, &networkErr) {
+			return nil
+		}
 		return err
 	}
 	var jobs []json.RawMessage
@@ -149,11 +174,15 @@ func archiveKiyo(ctx context.Context, history *jobHistory, upstream string) erro
 	var failures error
 	for i := len(jobs) - 1; i >= 0; i-- {
 		var job struct {
-			ID, Status string
+			ID, Status, Model string
 			jobTimes
 		}
 		if err := json.Unmarshal(jobs[i], &job); err != nil || !kiyoJobID.MatchString(job.ID) {
 			continue
+		}
+		engine := "kiyo"
+		if job.Model == "codeformer" || job.Model == "keep" {
+			engine = "keep"
 		}
 		terminal := job.Status == "done" || job.Status == "error" || job.Status == "skipped" || job.Status == "cancelled"
 		var output []byte
@@ -166,15 +195,15 @@ func archiveKiyo(ctx context.Context, history *jobHistory, upstream string) erro
 				output = nil
 			}
 		}
-		if err := history.save("kiyo", job.ID, job.Status, jobs[i], output, job.jobTimes); err != nil {
+		if err := history.save(engine, job.ID, job.Status, jobs[i], output, job.jobTimes); err != nil {
 			failures = errors.Join(failures, err)
 			continue
 		}
 		if terminal && logErr == nil {
 			if _, err := engineRequest(ctx, "DELETE", upstream+"/jobs/"+job.ID, 8192); err != nil {
 				failures = errors.Join(failures, err)
-			} else if err := history.event("kiyo", job.ID, "engine_removed"); err != nil {
-				failures = errors.Join(failures, fmt.Errorf("kiyo cleanup %s: %w", job.ID, err))
+			} else if err := history.event(engine, job.ID, "engine_removed"); err != nil {
+				failures = errors.Join(failures, fmt.Errorf("%s cleanup %s: %w", engine, job.ID, err))
 			}
 		}
 	}

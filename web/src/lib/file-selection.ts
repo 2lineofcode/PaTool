@@ -65,3 +65,4 @@ export function matchesFile(item: FileEntry, search: string, filter: FileFilter)
   const extension = item.name.split('.').pop()?.toLowerCase() ?? ''
   return (mediaKind(extension) ?? 'other') === filter
 }
+export const isRestorePhoto = (path: string) => /\.(jpg|jpeg|png|webp)$/i.test(path)

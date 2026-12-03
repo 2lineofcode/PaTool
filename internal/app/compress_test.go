@@ -27,7 +27,7 @@ func TestArchiveCompressSavesTerminalStatusWhenReportMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const output = "movie-compress-gpu-h264.mp4"
+	const output = "movie-compress-gpu-av1.mkv"
 	task := ffmateTask{ID: testTaskID, Status: "DONE_SUCCESSFUL", Labels: []string{compressionLabel}}
 	task.Input.Raw, task.Output.Raw = "/downloads/movie.mp4", "/downloads/"+output
 	task.Metadata.CaptureLog = true
@@ -78,6 +78,12 @@ func TestCompressionCommand(t *testing.T) {
 			t.Fatal(command, err)
 		}
 	}
+	for _, codec := range []string{"hevc", "av1"} {
+		command, err := compressionCommand(compressionOptions{Container: "mkv", Codec: codec, Quality: 28})
+		if err != nil || strings.Contains(command, "-movflags") || strings.Contains(command, "-tag:v") {
+			t.Fatal(command, err)
+		}
+	}
 	for _, test := range []struct {
 		codec   string
 		quality int
@@ -103,6 +109,8 @@ func TestCompressionCreateBoundary(t *testing.T) {
 	}
 	calls := 0
 	var outputs []string
+	stem := "/downloads/" + strings.TrimSuffix(filename, ".MP4")
+	wantOutputs := []string{stem + "-compress-gpu-h265.mp4", stem + "-compress-gpu-h265-2.mp4", stem + "-compress-gpu-h265.mkv"}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.Method == "GET" && r.URL.Path == "/api/v1/tasks" {
@@ -129,11 +137,7 @@ func TestCompressionCreateBoundary(t *testing.T) {
 			t.Error("input path inserted into command")
 		}
 		output := body["outputFile"].(string)
-		suffix := ""
-		if len(outputs) > 0 {
-			suffix = "-2"
-		}
-		if output != "/downloads/"+strings.TrimSuffix(filename, ".MP4")+"-compress-gpu-h265"+suffix+".mp4" {
+		if len(outputs) >= len(wantOutputs) || output != wantOutputs[len(outputs)] {
 			t.Error(output)
 		}
 		outputs = append(outputs, output)
@@ -152,6 +156,7 @@ func TestCompressionCreateBoundary(t *testing.T) {
 		`{"path":"bad${OUTPUT_FILE}.mp4","codec":"hevc","quality":28}`,
 		`{"path":"video.mp4","codec":"hevc","quality":28,"command":"rm -rf /"}`,
 		`{"path":"video.mp4","codec":"hevc","quality":100}`,
+		`{"path":"video.mp4","codec":"hevc","quality":28,"container":"mov"}`,
 		`not json`,
 	} {
 		response := httptest.NewRecorder()
@@ -186,6 +191,12 @@ func TestCompressionCreateBoundary(t *testing.T) {
 		if conflict.Code != 409 || !strings.Contains(conflict.Body.String(), `"canOverwrite":false`) {
 			t.Fatal("queued output allowed overwrite", conflict.Code, conflict.Body.String())
 		}
+	}
+	mkvPayload, _ := json.Marshal(map[string]any{"path": filename, "codec": "hevc", "quality": 28, "container": "mkv", "outputPolicy": "ask"})
+	mkv := httptest.NewRecorder()
+	handler(mkv, httptest.NewRequest("POST", "/api/compress", strings.NewReader(string(mkvPayload))))
+	if mkv.Code != 201 || len(outputs) != 3 || outputs[2] != wantOutputs[2] {
+		t.Fatal(mkv.Code, mkv.Body.String(), outputs)
 	}
 	original, _ := os.ReadFile(filepath.Join(directory, filename))
 	if string(original) != "video" {

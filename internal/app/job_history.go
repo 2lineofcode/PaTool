@@ -50,6 +50,14 @@ func (h *jobHistory) init() error {
 			}
 		}
 	}
+	// KEEP jobs were stored under Kiyo before the workers were split.
+	if _, err := tx.Exec(`
+		UPDATE job_events SET engine='keep' WHERE engine='kiyo' AND id IN (
+			SELECT id FROM jobs WHERE engine='kiyo' AND json_extract(CAST(data AS TEXT), '$.model')='keep'
+		);
+		UPDATE jobs SET engine='keep' WHERE engine='kiyo' AND json_extract(CAST(data AS TEXT), '$.model')='keep';`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -82,6 +90,23 @@ func (h *jobHistory) event(engine, id, action string) error {
 	return err
 }
 
+func (h *jobHistory) submitted(engine, id, status string, data []byte) error {
+	tx, err := h.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// The archive loop may already have saved a newer status.
+	if _, err := tx.Exec("INSERT INTO jobs(engine,id,status,data) VALUES(?,?,?,?) ON CONFLICT(engine,id) DO NOTHING",
+		engine, id, status, data); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO job_events(engine,id,action) VALUES(?,?,'submitted')", engine, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (h *jobHistory) remove(engine, id string) error {
 	tx, err := h.db.Begin()
 	if err != nil {
@@ -89,8 +114,8 @@ func (h *jobHistory) remove(engine, id string) error {
 	}
 	defer tx.Rollback()
 	result, err := tx.Exec(`DELETE FROM jobs WHERE engine=? AND id=? AND (
-		(engine='subtitle' AND status IN ('done','error')) OR
-		(engine IN ('kiyo','compress') AND EXISTS (
+		(engine='subtitle' AND status IN ('done','error','cancelled')) OR
+		(engine IN ('kiyo','keep','compress') AND EXISTS (
 			SELECT 1 FROM job_events WHERE engine=jobs.engine AND id=jobs.id AND action='engine_removed'
 		))
 	)`, engine, id)
@@ -141,8 +166,8 @@ func (h *jobHistory) activeHandler(w http.ResponseWriter, r *http.Request) {
 		SUM(CASE WHEN status IN ('uploading','processing','running','RUNNING','PRE_PROCESSING','POST_PROCESSING') THEN 1 ELSE 0 END)
 		FROM jobs
 		WHERE hidden=0 AND (
-			(engine='subtitle' AND status IN ('uploading','processing')) OR
-			(engine='kiyo' AND status IN ('queued','running','cancelling')) OR
+			(engine='subtitle' AND status IN ('queued','uploading','processing')) OR
+			(engine IN ('kiyo','keep') AND status IN ('queued','running','cancelling')) OR
 			(engine='compress' AND status IN ('QUEUED','RUNNING','PRE_PROCESSING','POST_PROCESSING'))
 		) GROUP BY engine`)
 	if err != nil {

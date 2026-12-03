@@ -171,7 +171,7 @@ func metricsHandler(gpuName string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		if time.Since(checked) > 5*time.Second {
+		if time.Since(checked) >= 2*time.Second {
 			next := hostMetrics{GPUName: gpuName}
 			sampled := time.Now()
 			devices, devErr := os.ReadFile("/host/netdev")
@@ -219,7 +219,7 @@ func metricsHandler(gpuName string) http.HandlerFunc {
 				next.GPU, next.VRAMUsedMiB, next.VRAMTotalMiB = parseGPU(string(data))
 			}
 			cached = next
-			checked = time.Now()
+			checked = sampled
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

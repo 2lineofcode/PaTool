@@ -37,6 +37,7 @@ function parseSelection(value: unknown) {
     if (typeof saved.options[key] !== typeof defaultPreset.options[key]) return defaultSelection
   }
   if ((saved.options.engine !== undefined && typeof saved.options.engine !== 'string') ||
+      (saved.options.container !== undefined && saved.options.container !== 'mp4' && saved.options.container !== 'mkv') ||
       (saved.options.targetSizeMB !== undefined && typeof saved.options.targetSizeMB !== 'number')) return defaultSelection
   return { presetID: saved.presetID, options: saved.options }
 }
@@ -121,7 +122,8 @@ export function CompressPanel() {
   const availablePresets = [...builtinCompressionPresets, ...presets]
   const selectedPreset = availablePresets.find(preset => preset.id === presetID)
 
-  const visibleJobs = hideCompleted ? jobs.filter(job => job.status !== 'DONE_SUCCESSFUL') : jobs
+  const filteredJobs = hideCompleted ? jobs.filter(job => job.status !== 'DONE_SUCCESSFUL') : jobs
+  const visibleJobs = [...filteredJobs.filter(job => !job.status.startsWith('DONE_')).reverse(), ...filteredJobs.filter(job => job.status.startsWith('DONE_'))]
 
   return <section className="compress-panel" aria-label="Video compress">
     <form className="compress-form" onSubmit={event => { event.preventDefault(); void submit() }}>
@@ -130,21 +132,22 @@ export function CompressPanel() {
       <label htmlFor="compress-preset">Preset</label><select id="compress-preset" value={selectedPreset?.id ?? 'custom'} disabled={!!busy} onChange={event => { const preset = availablePresets.find(p => p.id === event.target.value); setSelection({ presetID: event.target.value, options: preset?.options ?? options }) }}><option value="custom">Custom</option><optgroup label="Bawaan">{builtinCompressionPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{presets.length > 0 && <optgroup label="Preset saya">{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select>
       <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => { setDraft({ ...options }); setPresetName(''); setSettingsOpen(true) }}>Atur preset</Button>
       {presetError && !settingsOpen && <p role="alert" className="destructive">{presetError}</p>}
-      <p className="compress-hint">{options.engine === 'cpu' ? 'CPU' : 'GPU'} · {options.codec === 'hevc' ? 'H.265' : options.codec.toUpperCase()} · {options.resolution === 'original' ? 'Resolusi asli' : `≤${options.resolution}p`} · {options.targetSizeMB ? `Target ${options.targetSizeMB} MB` : options.mode === 'bitrate' ? `≈ ${downloadBytes(compressionBytesPerHour(options))}/jam` : `${options.engine === 'cpu' ? 'CRF' : 'CQ'} ${options.quality}`}</p>
-      <div className="compress-sample-controls"><label htmlFor="compress-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="compress-sample-start" type="number" min={0} step={1} required value={sampleStart} disabled={!!busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={!video || !!busy || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(true)}>Sample 1 menit</Button></div></div>
-      <Button type="submit" disabled={!video || !!busy}>{busy === 'create' ? 'Mengirim…' : 'Compress'}</Button>
+      <p className="compress-hint">{options.engine === 'cpu' ? 'CPU' : 'GPU'} · {options.codec === 'hevc' ? 'H.265' : options.codec.toUpperCase()} · {(options.container ?? 'mp4').toUpperCase()} · {options.resolution === 'original' ? 'Resolusi asli' : `≤${options.resolution}p`} · {options.targetSizeMB ? `Target ${options.targetSizeMB} MB` : options.mode === 'bitrate' ? `≈ ${downloadBytes(compressionBytesPerHour(options))}/jam` : `${options.engine === 'cpu' ? 'CRF' : 'CQ'} ${options.quality}`}</p>
+      <div className="compress-sample-controls"><label htmlFor="compress-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="compress-sample-start" type="number" min={0} step={1} required value={sampleStart} disabled={!!busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={!video || !!busy || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(true)}>Antrekan sample 1 menit</Button></div></div>
+      <Button type="submit" disabled={!video || !!busy}>{busy === 'create' ? 'Mengirim…' : 'Antrekan compress'}</Button>
       {error && <p role="alert" className="destructive">{error}</p>}{notice && <p role="status" className="compress-hint">{notice}</p>}
     </form>
     <div className="compress-queue"><JobQueueHeading count={visibleJobs.length} hideCompleted={hideCompleted} onHideCompletedChange={setHideCompleted} />
       {jobsError && <p role="alert" className="destructive">{jobsError}</p>}
       <div className="compress-jobs" aria-label="Antrean compress">{visibleJobs.map(job => {
         const done = job.status.startsWith('DONE_'), success = job.status === 'DONE_SUCCESSFUL'
+        const mkv = /\.mkv$/i.test(job.output)
         const progress = success ? 100 : Math.max(0, Math.min(100, job.progress || 0))
         const saved = job.inputSize && job.outputSize !== undefined ? (1 - job.outputSize / job.inputSize) * 100 : undefined
         return <article className="compress-job" key={job.id} data-job-id={job.id} data-state={job.status}>
           <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{job.sample ? 'Sample 1 menit · ' : ''}{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{compressStatus[job.status] ?? job.status}</Badge></div>
           <JobTiming job={job} />
-          {!done && <div className="compress-progress"><progress max={100} value={progress} aria-label={`Progres ${job.input}`} /><span>{progress.toFixed(0)}%</span></div>}
+          {!done && job.status !== 'QUEUED' && <div className="compress-progress"><progress max={100} value={progress} aria-label={`Progres ${job.input}`} /><span>{progress.toFixed(0)}%</span></div>}
           {!job.sample && job.inputSize !== undefined && <p className={saved !== undefined && saved < 0 ? 'destructive compress-hint' : 'compress-hint'}>{downloadBytes(job.inputSize)}{job.outputSize !== undefined ? ` → ${downloadBytes(job.outputSize)}` : ''}{saved !== undefined ? saved >= 0 ? ` · Hemat ${saved.toFixed(1)}%` : ` · Lebih besar ${(-saved).toFixed(1)}%` : ''}</p>}
           {job.sample && <p className="compress-hint">Dari {job.sample.start} dtk · {job.sample.duration.toFixed(1)} dtk{job.outputSize !== undefined && <> · Sample {downloadBytes(job.outputSize)} · Estimasi penuh ≈ {downloadBytes(sampleFullSize(job.outputSize, job.sample.duration, job.sample.sourceDuration))}</>}</p>}
           {!job.sample && job.options?.targetSizeMB && job.outputSize !== undefined && job.outputSize > job.options.targetSizeMB * 1e6 ? <p className="destructive compress-hint">Hasil melewati target {job.options.targetSizeMB} MB. Turunkan target lalu coba lagi.</p> : null}
@@ -153,9 +156,11 @@ export function CompressPanel() {
             <div className="compress-job-actions">
             {!done && <ConfirmAction title="Batalkan compress?" description={`Proses compress ${job.input} akan dihentikan. File sumber tetap disimpan.`} confirmLabel="Cancel" onConfirm={() => taskAction(job.id, 'cancel')}><Button variant="outline" size="sm" disabled={!!busy}>Cancel</Button></ConfirmAction>}
             {success && !deletedJobFiles.has(job.id) && <>
-              <Button variant="outline" size="sm" onClick={() => setPreview(job.output)}>Lihat hasil</Button>
-              <Button variant="outline" size="sm" onClick={() => setComparison(job)}>Bandingkan</Button>
-              {job.sample && job.options && <Button size="sm" disabled={!!busy} onClick={() => void submit(false, job)}>Compress penuh</Button>}
+              {!mkv && <>
+                <Button variant="outline" size="sm" onClick={() => setPreview(job.output)}>Lihat hasil</Button>
+                <Button variant="outline" size="sm" onClick={() => setComparison(job)}>Bandingkan</Button>
+              </>}
+              {job.sample && job.options && <Button size="sm" disabled={!!busy} onClick={() => void submit(false, job)}>Antrekan video penuh</Button>}
               <Button variant="outline" size="sm" asChild><a href={`/api/files/download?${new URLSearchParams({ path: job.output })}`}>Download</a></Button>
             </>}
           <JobMoreMenu engine="compress" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={done} busy={!!busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
@@ -176,9 +181,12 @@ export function CompressPanel() {
       <label htmlFor="compress-engine">Engine<select id="compress-engine" value={draft.engine ?? 'gpu'} disabled={!!busy} onChange={event => setDraft(current => ({ ...current, engine: event.target.value, codec: event.target.value === 'cpu' ? 'hevc' : current.codec }))}><option value="gpu">GPU · NVIDIA NVENC</option><option value="cpu">CPU · x265 Medium</option></select></label>
       <div className="compress-options-grid">
         <label htmlFor="compress-codec">Codec<select id="compress-codec" value={draft.codec} disabled={!!busy} onChange={event => change('codec', event.target.value)}><option value="h264" disabled={draft.engine === 'cpu'}>H.264</option><option value="hevc">H.265</option><option value="av1" disabled={draft.engine === 'cpu'}>AV1</option></select></label>
-        <label htmlFor="compress-mode">Mode<select id="compress-mode" value={draft.targetSizeMB !== undefined ? 'target' : draft.mode} disabled={!!busy} onChange={event => { const mode = event.target.value; setDraft(current => ({ ...current, mode: mode === 'target' ? 'bitrate' : mode, targetSizeMB: mode === 'target' ? 500 : undefined, audioBitrate: mode === 'target' && current.audioBitrate === -2 ? 128 : current.audioBitrate })) }}><option value="target">Target ukuran</option><option value="bitrate">Bitrate</option><option value="quality">Kualitas {draft.engine === 'cpu' ? 'CRF' : 'CQ'}</option></select></label>
+        <label htmlFor="compress-container">Container<select id="compress-container" value={draft.container ?? 'mp4'} disabled={!!busy} onChange={event => change('container', event.target.value === 'mkv' ? 'mkv' : 'mp4')}><option value="mp4">MP4</option><option value="mkv">MKV</option></select></label>
       </div>
-      {draft.targetSizeMB !== undefined ? <><label htmlFor="compress-target-size">Target video penuh · MB</label><Input id="compress-target-size" type="number" min={1} max={100000} step={1} required value={draft.targetSizeMB} disabled={!!busy} onChange={event => change('targetSizeMB', Number(event.target.value) || 0)} /></> : draft.mode === 'quality' ? <><label htmlFor="compress-quality">{draft.engine === 'cpu' ? 'CRF' : 'CQ'} · 18–40</label><Input id="compress-quality" type="number" min={18} max={40} required value={draft.quality} disabled={!!busy} onChange={event => change('quality', Number(event.target.value))} /></> : <><label htmlFor="compress-bitrate">Bitrate video · kbps</label><Input id="compress-bitrate" type="number" min={200} max={50000} step={1} required value={draft.videoBitrate} disabled={!!busy} onChange={event => change('videoBitrate', Number(event.target.value))} /></>}
+      <div className="compress-options-grid">
+        <label htmlFor="compress-mode">Mode<select id="compress-mode" value={draft.targetSizeMB !== undefined ? 'target' : draft.mode} disabled={!!busy} onChange={event => { const mode = event.target.value; setDraft(current => ({ ...current, mode: mode === 'target' ? 'bitrate' : mode, targetSizeMB: mode === 'target' ? 500 : undefined, audioBitrate: mode === 'target' && current.audioBitrate === -2 ? 128 : current.audioBitrate })) }}><option value="target">Target ukuran</option><option value="bitrate">Bitrate</option><option value="quality">Kualitas {draft.engine === 'cpu' ? 'CRF' : 'CQ'}</option></select></label>
+        {draft.targetSizeMB !== undefined ? <label htmlFor="compress-target-size">Target video penuh · MB<Input id="compress-target-size" type="number" min={1} max={100000} step={1} required value={draft.targetSizeMB} disabled={!!busy} onChange={event => change('targetSizeMB', Number(event.target.value) || 0)} /></label> : draft.mode === 'quality' ? <label htmlFor="compress-quality">{draft.engine === 'cpu' ? 'CRF' : 'CQ'} · 18–40<Input id="compress-quality" type="number" min={18} max={40} required value={draft.quality} disabled={!!busy} onChange={event => change('quality', Number(event.target.value))} /></label> : <label htmlFor="compress-bitrate">Bitrate video · kbps<Input id="compress-bitrate" type="number" min={200} max={50000} step={1} required value={draft.videoBitrate} disabled={!!busy} onChange={event => change('videoBitrate', Number(event.target.value))} /></label>}
+      </div>
       <div className="compress-options-grid">
         <label htmlFor="compress-resolution">Resolusi maks.<select id="compress-resolution" value={draft.resolution} disabled={!!busy} onChange={event => change('resolution', event.target.value)}><option value="original">Asli</option><option value="1080">1920 × 1080</option><option value="720">1280 × 720</option><option value="480">854 × 480</option></select></label>
         <label htmlFor="compress-fps">FPS maks.<select id="compress-fps" value={draft.fps} disabled={!!busy} onChange={event => change('fps', Number(event.target.value))}><option value={0}>Asli</option><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>

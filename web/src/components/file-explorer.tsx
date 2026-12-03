@@ -12,7 +12,7 @@ import { videoType } from '@/lib/subtitles'
 import { MediaMetadata } from '@/components/media-metadata'
 import { SubtitleViewer } from '@/components/subtitle-viewer'
 import { Input } from '@/components/ui/input'
-import { fileKind, fileShortcut, matchesFile, selectFiles, topLevelPaths, parseFileView, pathsToMove } from '@/lib/file-selection'
+import { fileKind, fileShortcut, isRestorePhoto, matchesFile, selectFiles, topLevelPaths, parseFileView, pathsToMove } from '@/lib/file-selection'
 import type { FileFilter, FileView } from '@/lib/file-selection'
 
 const VideoPreview = lazy(() => import('@/components/video-preview').then(module => ({ default: module.VideoPreview })))
@@ -42,6 +42,7 @@ const currentFolder = () => {
 }
 const query = (path: string) => new URLSearchParams({ path: path || '.' }).toString()
 const folderLabel = (path: string) => path ? `Downloads/${path}` : 'Downloads'
+const fileRows = (scope?: Element | null) => Array.from(scope?.querySelectorAll<HTMLElement>('[data-file-item]') ?? [])
 function dropFolder(target: EventTarget | null) {
   return target instanceof Element ? target.closest<HTMLElement>('[data-drop-folder]')?.dataset.dropFolder : undefined
 }
@@ -119,7 +120,7 @@ function TreeNode({ item, depth, render, search, filter, revision }: { item: Ite
     list(item.path, controller.signal).then(result => { if (!controller.signal.aborted) setChildren(result) }).catch(() => { if (!controller.signal.aborted) setError('Folder tidak bisa dibaca.') })
     return () => controller.abort()
   }, [expanded, item.path, revision])
-  const expand = item.directory ? <button type="button" className="tree-expander" aria-label={`${expanded ? 'Tutup' : 'Perluas'} ${item.name}`} aria-expanded={expanded} onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); setExpanded(value => !value) }}><HugeiconsIcon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={16} /></button> : <span className="tree-spacer" />
+  const expand = item.directory ? <button type="button" className="tree-expander" aria-label={`${expanded ? 'Tutup' : 'Perluas'} ${item.name}`} aria-expanded={expanded} onClick={event => { event.stopPropagation(); setExpanded(value => !value) }}><HugeiconsIcon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={16} /></button> : <span className="tree-spacer" />
   const visible = children?.filter(child => matchesFile(child, search, filter))
   return <>{render(item, depth, expand)}{expanded && <div className="tree-children">{error ? <span className="tree-message" role="alert">{error}</span> : !visible ? <span className="tree-message">Memuat…</span> : visible.length === 0 ? <span className="tree-message">Tidak ada item.</span> : visible.map(child => <TreeNode key={child.path} item={child} depth={depth + 1} render={render} search={search} filter={filter} revision={revision} />)}</div>}</>
 }
@@ -169,7 +170,7 @@ function FileColumn({ path, revision, entries, children }: { path: string; revis
     })
     return () => controller.abort()
   }, [path, revision, entries])
-  return <div className="file-column" data-current={entries !== undefined || undefined} ref={column} style={{ flexBasis: width }}>
+  return <div className="file-column" data-folder={path} data-current={entries !== undefined || undefined} ref={column} style={{ flexBasis: width }}>
     {children(visibleItems, entries === undefined ? error : '')}
     <div className="file-column-resize" role="separator" aria-orientation="vertical" aria-label={`Lebar kolom ${folderLabel(path)}`} aria-valuemin={minColumnWidth} aria-valuemax={maxColumnWidth} aria-valuenow={width ?? 340} tabIndex={0}
       title="Klik dua kali untuk menyesuaikan lebar kolom" onDoubleClick={fitColumn}
@@ -220,6 +221,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const revealFile = useRef(new URLSearchParams(location.search).get('select') ?? '')
   const anchor = useRef('')
   const container = useRef<HTMLDivElement>(null)
+  const fileArea = useRef<HTMLDivElement>(null)
+  const keyboardFolderFocus = useRef<{ folder: string; item?: string } | null>(null)
   const dialogTrigger = useRef<HTMLElement | null>(null)
   const columns = view === 'columns' && !search.trim()
   useEffect(() => {
@@ -229,6 +232,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const listed = useRef({ folder, search, revision })
   const listingRevision = revision + uploadRevision
   const chosen = selected.map(path => known.current.get(path)).filter((item): item is Item => !!item)
+  const infoMode = selected.length === 1 && chosen[0] && !chosen[0].directory && isCompressVideo(chosen[0].name) ? 'media-info' : 'info'
   const chosenPreview = chosen.length === 1 && !chosen[0].directory ? previewMode(chosen[0]) : null
   const previewSource = selected.length === 1 && chosen[0] && !chosen[0].directory && /\.mp4$/i.test(chosen[0].name) ? chosen[0] : undefined
   useEffect(() => {
@@ -276,9 +280,24 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     url.searchParams.delete('select')
     history.replaceState(null, '', url)
   }, [entries, columns])
+  useEffect(() => {
+    const pending = keyboardFolderFocus.current
+    if (!entries || !pending || pending.folder !== folder) return
+    keyboardFolderFocus.current = null
+    if (document.activeElement !== fileArea.current) return
+    const rows = fileRows(columns ? container.current?.querySelector('.file-column[data-current]') : container.current)
+    const row = rows.find(row => row.dataset.fileItem === pending.item) ?? rows[0]
+    const path = row?.dataset.fileItem
+    if (!row || !path) return
+    row.focus()
+    row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    setSelected([path])
+    anchor.current = path
+  }, [entries, columns, folder])
   function open(path: string) {
     const url = new URL(location.href)
     revealFile.current = ''
+    keyboardFolderFocus.current = null
     url.searchParams.delete('select')
     if (path) url.searchParams.set('folder', path); else url.searchParams.delete('folder')
     history.pushState(null, '', url)
@@ -290,13 +309,19 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     setView(value)
     try { localStorage.setItem('patool-file-view', value) } catch { /* Storage may be unavailable. */ }
   }
-  function visiblePaths(scope: HTMLElement | null = container.current) { return Array.from(scope?.querySelectorAll<HTMLElement>('[data-file-item]') ?? []).map(node => node.dataset.fileItem!) }
+  function openFromKeyboard(nextFolder: string, nextItem?: string) {
+    if (nextFolder === folder) return
+    open(nextFolder)
+    keyboardFolderFocus.current = { folder: nextFolder, item: nextItem }
+    fileArea.current?.focus({ preventScroll: true })
+  }
+  function visiblePaths(scope: HTMLElement | null = container.current) { return fileRows(scope).map(node => node.dataset.fileItem!) }
   function select(item: Item, event: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'currentTarget'>) {
     const visible = visiblePaths(event.currentTarget.closest<HTMLElement>('.file-column-items') ?? container.current)
     setSelected(current => selectFiles(current, item.path, visible, anchor.current, event.ctrlKey || event.metaKey, event.shiftKey))
     if (!event.shiftKey) anchor.current = item.path
   }
-  function showModal(value: 'info' | 'rename' | 'delete' | 'mkdir') {
+  function showModal(value: 'info' | 'media-info' | 'rename' | 'delete' | 'mkdir') {
     if (busy) return
     setActionError(''); setName(value === 'mkdir' ? '' : chosen[0]?.name ?? ''); setModal(value)
   }
@@ -384,6 +409,69 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     if (selected.length && event.key === 'Delete' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) { event.preventDefault(); showModal('delete') }
     if (selected.length === 1 && event.key === 'F2') { event.preventDefault(); showModal('rename') }
   }
+  function navigateFiles(event: KeyboardEvent<HTMLDivElement>) {
+    const { key, target, currentTarget } = event
+    if (event.defaultPrevented || modal || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing ||
+      !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) || !(target instanceof HTMLElement) ||
+      !currentTarget.contains(target)) return
+    const row = target.closest<HTMLElement>('[data-file-item]')
+    if (target !== currentTarget && target !== row && !target.matches('input[type="checkbox"], .tree-expander')) return
+
+    const column = row?.closest<HTMLElement>('.file-column') ?? container.current?.querySelector<HTMLElement>('.file-column[data-current]')
+    const scope = columns ? column : container.current
+    const rows = fileRows(scope)
+    const index = row ? rows.indexOf(row) : -1
+    const path = row?.dataset.fileItem
+    const item = path ? known.current.get(path) : undefined
+    function focus(next?: HTMLElement) {
+      const nextItem = next?.dataset.fileItem ? known.current.get(next.dataset.fileItem) : undefined
+      if (!next || !nextItem) return
+      next.focus({ preventScroll: true })
+      next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      select(nextItem, { currentTarget: next, ctrlKey: false, metaKey: false, shiftKey: event.shiftKey })
+    }
+    event.preventDefault()
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const step = view === 'grid' && scope ? getComputedStyle(scope).gridTemplateColumns.split(' ').length : 1
+      focus(index < 0 ? rows[0] : rows[index + (key === 'ArrowUp' ? -step : step)])
+      return
+    }
+    if (view === 'grid') {
+      focus(index < 0 ? rows[0] : rows[index + (key === 'ArrowLeft' ? -1 : 1)])
+      return
+    }
+    if (columns) {
+      if (key === 'ArrowLeft' && column) {
+        focus(fileRows(column.previousElementSibling).find(parent => parent.dataset.fileItem === column.dataset.folder))
+      } else if (key === 'ArrowRight' && item?.directory) {
+        const childColumn = column?.nextElementSibling
+        if (childColumn instanceof HTMLElement && childColumn.dataset.folder === item.path) {
+          const first = fileRows(childColumn)[0]
+          if (first) focus(first)
+          else fileArea.current?.focus({ preventScroll: true })
+        } else openFromKeyboard(item.path)
+      } else if (!row) focus(rows[0])
+      return
+    }
+    if (view === 'tree' && !search.trim() && row && item) {
+      const expander = row.querySelector<HTMLButtonElement>('.tree-expander')
+      const expanded = expander?.getAttribute('aria-expanded') === 'true'
+      if (key === 'ArrowRight' && expander) {
+        if (!expanded) expander.click()
+        else focus(rows[index + 1]?.dataset.fileItem?.startsWith(item.path + '/') ? rows[index + 1] : undefined)
+      } else if (key === 'ArrowLeft') {
+        if (expanded) expander?.click()
+        else {
+          const parent = item.path.slice(0, Math.max(0, item.path.lastIndexOf('/')))
+          focus(rows.find(row => row.dataset.fileItem === parent))
+        }
+      }
+      return
+    }
+    if (key === 'ArrowRight' && item?.directory) openFromKeyboard(item.path)
+    else if (key === 'ArrowLeft' && folder) openFromKeyboard(folder.slice(0, Math.max(0, folder.lastIndexOf('/'))), folder)
+    else if (!row) focus(rows[0])
+  }
   function openItem(item: Item, trigger?: HTMLElement) {
     if (item.directory) { open(item.path); return }
     dialogTrigger.current = trigger ?? container.current?.closest<HTMLElement>('.file-context-area') ?? null
@@ -410,7 +498,15 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
             } else select(item, event)
           }} onDoubleClick={event => { if (!columnFolder) openItem(item, event.currentTarget) }}
           onContextMenu={() => { if (!active) { setSelected([item.path]); anchor.current = item.path } }}
-          onKeyDown={event => { if (event.target !== event.currentTarget) return; if (event.key === 'Enter' || (columnFolder && event.key === 'ArrowRight')) { event.preventDefault(); openItem(item, event.currentTarget) } if (event.key === ' ') { event.preventDefault(); select(item, { ...event, currentTarget: event.currentTarget, ctrlKey: true }) } }}>
+          onKeyDown={event => {
+            if (event.target !== event.currentTarget) return
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              if (item.directory) openFromKeyboard(item.path)
+              else openItem(item, event.currentTarget)
+            }
+            if (event.key === ' ') { event.preventDefault(); select(item, { ...event, currentTarget: event.currentTarget, ctrlKey: true }) }
+          }}>
           <div className="file-primary" style={{ '--tree-depth': depth } as CSSProperties}>
             <input type="checkbox" checked={active} aria-label={`Pilih ${item.name}`} onClick={event => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }) }} onDoubleClick={event => event.stopPropagation()} onChange={() => { setSelected(current => selectFiles(current, item.path, [], '', true, false)); anchor.current = item.path }} />
             {expand}
@@ -425,6 +521,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       <ContextMenu.Portal><ContextMenu.Content className="file-context" collisionPadding={8}>
         <ContextMenu.Label className="file-context-label">{active ? selected.length : 1} item</ContextMenu.Label>
         {chosenPreview === 'image' && <ContextMenu.Item onSelect={() => openItem(chosen[0])}><HugeiconsIcon icon={Image01Icon} size={16} />Preview gambar</ContextMenu.Item>}
+        {chosen.length === 1 && !chosen[0].directory && isRestorePhoto(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('photo', chosen[0].path); url.hash = 'keep'; navigate(url) }}><HugeiconsIcon icon={Image01Icon} size={16} />Restorasi wajah</ContextMenu.Item>}
         {chosenPreview === 'text' && <ContextMenu.Item onSelect={() => openItem(chosen[0])}><HugeiconsIcon icon={FileTextIcon} size={16} />Preview teks</ContextMenu.Item>}
         {chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name) && <ContextMenu.Sub>
           <ContextMenu.SubTrigger><HugeiconsIcon icon={Layers01Icon} size={16} />Actions<HugeiconsIcon className="file-context-chevron" icon={ArrowRight01Icon} size={14} /></ContextMenu.SubTrigger>
@@ -437,7 +534,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           </ContextMenu.SubContent></ContextMenu.Portal>
         </ContextMenu.Sub>}
         {chosen.length === 1 && /\.(srt|vtt)$/i.test(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Buka subtitle</ContextMenu.Item>}
-        {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('media-info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Video info</ContextMenu.Item>}
+        {infoMode === 'media-info' && <ContextMenu.Item onSelect={() => showModal('media-info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Video info</ContextMenu.Item>}
         {chosen.length === 1 && !chosen[0].directory && (isSubtitleMedia(chosen[0].name) || /\.(srt|vtt)$/i.test(chosen[0].name)) && <ContextMenu.Separator />}
         <ContextMenu.Item onSelect={() => showModal('info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Info file</ContextMenu.Item>
         <ContextMenu.Item disabled={selected.length !== 1} onSelect={() => showModal('rename')}><HugeiconsIcon icon={Edit02Icon} size={16} />{chosen.length === 1 && chosen[0].directory ? 'Rename folder' : 'Rename'}</ContextMenu.Item>
@@ -484,7 +581,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         if (action === 'info' || action === 'delete' || (action === 'rename' && selected.length === 1)) {
           event.preventDefault()
           if (event.target instanceof HTMLElement) dialogTrigger.current = event.target
-          showModal(action)
+          showModal(action === 'info' ? infoMode : action)
           return
         }
       }
@@ -547,7 +644,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       <span role="status">{dragPaths.length ? dropTarget === undefined ? `Seret ${dragPaths.length} item ke folder tujuan` : `Lepas untuk pindah ke ${folderLabel(dropTarget)}` : busy && !modal ? 'Memindahkan item…' : cutPaths.length ? `${cutPaths.length} item dipotong. Buka folder tujuan lalu tempel.` : selected.length ? `${selected.length} dipilih` : `${filtered.length} dari ${entries?.length ?? 0} item`}</span>
       {cutPaths.length > 0 && <><Button variant="outline" size="sm" disabled={!canPaste} onClick={() => void move(cutPaths, folder, true)}><HugeiconsIcon icon={ClipboardPasteIcon} size={16} />Tempel di sini</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => setCutPaths([])}>Batal potong</Button></>}
       {selected.length > 0 && <>
-        <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal('info')}>Info <kbd aria-hidden="true">I</kbd></Button>
+        <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal(infoMode)}>{infoMode === 'media-info' ? 'Video info' : 'Info'} <kbd aria-hidden="true">I</kbd></Button>
         <Button variant="ghost" size="sm" aria-keyshortcuts="R" disabled={selected.length !== 1} onClick={() => showModal('rename')}>Rename <kbd aria-hidden="true">R</kbd></Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={cut}>Potong</Button>
         <Button variant="ghost" size="sm" aria-keyshortcuts="D" onClick={download}>Download <kbd aria-hidden="true">D</kbd></Button>
@@ -560,7 +657,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     {statusMessage && <p className="upload-complete" role="status">{statusMessage}</p>}
     {(error || (!modal && actionError)) && <div className="error" role="alert"><span>{error || actionError}</span><Button variant="ghost" onClick={() => setRevision(value => value + 1)}>Refresh</Button></div>}
     <ContextMenu.Root>
-      <ContextMenu.Trigger asChild><div className="file-context-area" tabIndex={0} aria-label="Area file">
+      <ContextMenu.Trigger asChild><div ref={fileArea} className="file-context-area" tabIndex={0} aria-label="Area file" onKeyDown={navigateFiles}>
     {columns ? <div ref={container} className="file-items view-columns">
       {['Downloads', ...parts].map((label, index) => {
         const path = parts.slice(0, index).join('/')

@@ -269,7 +269,7 @@ func compressionWithHistory(directory, upstream string, history *jobHistory) htt
 		if codec == "hevc" {
 			codec = "h265"
 		}
-		output, err := selectOutput(root, input.Path, taskName+"-"+options.Engine+"-"+codec, ".mp4", input.OutputPolicy, occupied)
+		output, err := selectOutput(root, input.Path, taskName+"-"+options.Engine+"-"+codec, "."+options.Container, input.OutputPolicy, occupied)
 		if err != nil {
 			outputError(w, err)
 			return
@@ -289,7 +289,12 @@ func compressionWithHistory(directory, upstream string, history *jobHistory) htt
 			return
 		}
 		if history != nil {
-			if err := history.event("compress", job.ID, "submitted"); err != nil {
+			compressionSizes(directory, &job)
+			data, err := json.Marshal(job)
+			if err == nil {
+				err = history.submitted("compress", job.ID, job.Status, data)
+			}
+			if err != nil {
 				http.Error(w, "Job dikirim, riwayat gagal disimpan.", 503)
 				return
 			}
@@ -349,7 +354,7 @@ func compressionSizes(directory string, job *compressionJob) {
 }
 
 var compressionReportName = regexp.MustCompile(`^(compressed|sample)-[a-z0-9]+-[A-Z2-7]{26}\.mp4$`)
-var namedCompressionReport = regexp.MustCompile(`^.+-(compress|sample)-(gpu|cpu)-(h264|h265|av1)(-[0-9]+)?\.mp4$`)
+var namedCompressionReport = regexp.MustCompile(`^.+-(compress|sample)-(gpu|cpu)-(h264|h265|av1)(-[0-9]+)?\.(mp4|mkv)$`)
 
 func compressionReportFile(output string) string {
 	name := path.Base(output)

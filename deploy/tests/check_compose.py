@@ -7,14 +7,15 @@ import subprocess
 root = Path(__file__).resolve().parents[2]
 env = dict(os.environ)
 config = json.loads(subprocess.check_output(
-    ['docker', 'compose', '--env-file', '.env.example', '-f', 'deploy/compose.yaml', '--profile', 'tools',
+    ['docker', 'compose', '--env-file', '.env.example', '-f', 'deploy/compose.yaml', '--profile', '*',
      'config', '--format', 'json'], cwd=root, env=env))
 default_services = subprocess.check_output(
     ['docker', 'compose', '--env-file', '.env.example', '-f', 'deploy/compose.yaml',
      'config', '--services'], cwd=root, env=env).decode().splitlines()
 assert 'kiyo' not in default_services
+assert 'restore-worker' not in default_services
 services = config['services']
-assert set(services) == {'patool', 'whisper', 'translate', 'subtitles', 'kiyo', 'ffmate', 'kiyo-worker', 'browser'}
+assert set(services) == {'patool', 'whisper', 'translate', 'subtitles', 'kiyo', 'ffmate', 'kiyo-worker', 'restore-worker', 'browser'}
 assert not config['networks']['default'].get('external', False)
 assert not services['translate'].get('ports')
 assert services['translate']['gpus']
@@ -34,7 +35,13 @@ assert 'kiyo-worker' in default_services
 assert services['kiyo-worker']['gpus'] and services['kiyo-worker']['user'] == '1000:1000'
 assert not services['kiyo-worker'].get('ports')
 assert services['kiyo-worker']['environment']['KUKKIRI_LOW_RAM'] == '1'
-assert {v['target'] for v in services['kiyo-worker']['volumes']} == {'/data', '/weights', '/downloads'}
+assert {v['target'] for v in services['kiyo-worker']['volumes']} == {'/data', '/weights', '/downloads', '/gpu-lock'}
+restore = services['restore-worker']
+assert restore['profiles'] == ['restore'] and restore['gpus'] and not restore.get('ports')
+assert 'restore-worker' not in services['patool'].get('depends_on', {})
+mounts = [{v['target']: v['source'] for v in services[name]['volumes']} for name in ('kiyo-worker', 'restore-worker', 'kiyo')]
+assert mounts[0]['/gpu-lock'] == mounts[1]['/gpu-lock'] == mounts[2]['/gpu-lock']
+assert all(mounts[0][target] != mounts[1][target] for target in ('/data', '/weights'))
 assert 'ffmate' in default_services
 assert not services['ffmate'].get('ports')
 assert services['ffmate']['gpus'] and services['ffmate']['user'] == '1000:1000'
@@ -45,7 +52,7 @@ assert '--labels=patool-compress' in (root / 'deploy/ffmate/Dockerfile').read_te
 assert services['kiyo']['profiles'] == ['tools']
 assert services['kiyo']['gpus'] and services['kiyo']['user'] == '1000:1000'
 assert not services['kiyo'].get('ports')
-assert {v['target'] for v in services['kiyo']['volumes']} == {'/data', '/weights', '/downloads'}
+assert {v['target'] for v in services['kiyo']['volumes']} == {'/data', '/weights', '/downloads', '/gpu-lock'}
 assert services['patool']['gpus'] and services['whisper']['gpus']
 assert services['subtitles']['depends_on'].keys() == {'whisper', 'translate'}
 print('Fresh stack: services, build contexts, GPU, private translation, persistent storage and bind addresses OK')

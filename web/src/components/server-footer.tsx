@@ -10,17 +10,21 @@ export function ServerFooter() {
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   useEffect(() => {
     const controller = new AbortController()
+    let timer: number | undefined
     async function update() {
       try {
         const response = await fetch('/api/metrics', { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw new Error('Metrics unavailable')
         const data: Metrics = await response.json()
         if (!controller.signal.aborted) setMetrics(data)
-      } catch { if (!controller.signal.aborted) setMetrics(null) }
+      } catch {
+        if (!controller.signal.aborted) setMetrics(null)
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(update, 2000)
+      }
     }
     void update()
-    const timer = setInterval(() => void update(), 5000)
-    return () => { controller.abort(); clearInterval(timer) }
+    return () => { controller.abort(); window.clearTimeout(timer) }
   }, [])
   return <footer className="server-footer" aria-label="Penggunaan resource server">
     {metrics?.gpuName && <span className="server-footer-gpu" title={metrics.gpuName}>

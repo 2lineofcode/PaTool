@@ -34,5 +34,9 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn('restart', plan)
         self.assertIn('--env-file ".env.example"', plan)
 
+    def test_make_down_includes_optional_services(self):
+        plan = subprocess.check_output(['make', '-n', 'down', 'ENV_FILE=.env.example'], cwd=ROOT).decode()
+        self.assertIn("--profile '*' down", plan)
+
 if __name__ == '__main__':
     unittest.main()

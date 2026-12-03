@@ -1,7 +1,7 @@
 export const isCompressVideo = (name: string) => /\.(mp4|mkv|mov|webm|m4v|avi|ts|mpg|mpeg|ogv)$/i.test(name)
-export const compressStatus: Record<string, string> = { QUEUED: 'Antre', RUNNING: 'Compressing', PRE_PROCESSING: 'Persiapan', POST_PROCESSING: 'Menyimpan', DONE_SUCCESSFUL: 'Selesai', DONE_ERROR: 'Gagal', DONE_CANCELED: 'Dibatalkan' }
+export const compressStatus: Record<string, string> = { QUEUED: 'Menunggu giliran', RUNNING: 'Compressing', PRE_PROCESSING: 'Persiapan', POST_PROCESSING: 'Menyimpan', DONE_SUCCESSFUL: 'Selesai', DONE_ERROR: 'Gagal', DONE_CANCELED: 'Dibatalkan' }
 
-export type CompressionOptions = { engine?: string; targetSizeMB?: number; codec: string; mode: string; quality: number; videoBitrate: number; resolution: string; fps: number; audioBitrate: number }
+export type CompressionOptions = { engine?: string; container?: 'mp4' | 'mkv'; targetSizeMB?: number; codec: string; mode: string; quality: number; videoBitrate: number; resolution: string; fps: number; audioBitrate: number }
 export type CompressionPreset = { id: string; name: string; options: CompressionOptions }
 export const builtinCompressionPresets: CompressionPreset[] = [
   { id: 'cpu-x265', name: 'CPU H.265 · CRF 26 · Medium · Audio asli', options: { engine: 'cpu', codec: 'hevc', mode: 'quality', quality: 26, videoBitrate: 2500, resolution: 'original', fps: 0, audioBitrate: -2 } },

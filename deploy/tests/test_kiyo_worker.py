@@ -1,4 +1,5 @@
 import importlib.util
+import fcntl
 import json
 from pathlib import Path
 import subprocess
@@ -9,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('kiyo_worker', ROOT / 'deploy/kiyo/api.py')
+spec = importlib.util.spec_from_file_location('kiyo_worker', ROOT / 'deploy/video-worker/api.py')
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 
@@ -47,10 +48,20 @@ if source!=b'skip':Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'result f
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             with self.worker.lock:
-                if not self.worker.active:
-                    return self.worker.list()[0]
+                jobs = self.worker.list()
+                if not self.worker.active and all(job['status'] != 'queued' for job in jobs):
+                    return jobs[0]
             time.sleep(.01)
         self.fail('Worker did not finish')
+
+    def wait_for_process(self):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with self.worker.lock:
+                if self.worker.process is not None:
+                    return
+            time.sleep(.01)
+        self.fail('Worker did not start')
 
     def test_validated_fixed_argv_output_source_and_persistent_history(self):
         for model in ['kiyo-v4', 'kiyo-ltx-v1']:
@@ -141,6 +152,75 @@ if source!=b'skip':Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'result f
                 self.worker.create(dict(path=self.source.name, sampleStart=start))
         self.assertEqual(self.commands, [])
 
+    def test_photo_queue_resumes_in_order_after_restart_and_gpu_release(self):
+        lock = self.base / 'gpu.lock'
+        self.worker = api.Worker(self.root, self.state, gpu_lock=lock)
+        restore_state = self.base / 'restore'
+        restore = api.Worker(self.root, restore_state, engine='restore', gpu_lock=lock)
+        self.source.write_bytes(b'wait')
+        kiyo_job = self.worker.create({'path': self.source.name})
+        self.wait_for_process()
+        photos = ['first.png', 'cancel.png', 'last.png']
+        with patch.object(restore, 'start_queue'):
+            submitted = []
+            for name in photos:
+                (self.root / name).write_bytes(b'photo fixture')
+                submitted.append(restore.create(dict(path=name, model='codeformer', fidelity=0.5)))
+        restore = api.Worker(self.root, restore_state, engine='restore', gpu_lock=lock)
+        try:
+            self.assertEqual([job['status'] for job in restore.list()], ['queued'] * 3)
+            restore.cancel(submitted[1]['id'])
+            self.assertEqual(restore.list()[1]['status'], 'cancelled')
+            self.assertFalse(any(cmd[0] == 'python3' for cmd in self.commands))
+        finally:
+            self.worker.cancel(kiyo_job['id'])
+        self.assertEqual(self.wait()['status'], 'cancelled')
+        self.worker = restore
+        self.assertEqual(self.wait()['status'], 'done')
+        self.assertEqual([Path(cmd[2]).name for cmd in self.commands if cmd[0] == 'python3'],
+                         ['first.png', 'last.png'])
+        self.assertEqual([job['status'] for job in restore.list()], ['done', 'cancelled', 'done'])
+
+    def test_codeformer_photo_options_and_output(self):
+        source = self.root / 'face.WEBP'
+        source.write_bytes(b'original photo')
+        payload = dict(path=source.name, model='codeformer', fidelity=0.5, outputPolicy='ask')
+        with self.assertRaises(ValueError):
+            self.worker.create(payload)
+
+        self.worker = api.Worker(self.root, self.base / 'restore', engine='restore')
+        with self.assertRaises(ValueError):
+            self.worker.create(dict(path=self.source.name, model='keep'))
+        for invalid in (dict(fidelity=True), dict(fidelity=1.1), dict(sampleStart=0), dict(path=self.source.name)):
+            with self.assertRaises(ValueError):
+                self.worker.create({**payload, **invalid})
+        self.worker.create(payload)
+        job = self.wait()
+        self.assertEqual((job['status'], job['output'], job['fidelity']), ('done', 'face-codeformer.png', 0.5))
+        self.assertEqual(self.commands[-1][5:], ['--fidelity', '0.5'])
+        self.assertEqual(source.read_bytes(), b'original photo')
+        with self.assertRaises(api.OutputConflict):
+            self.worker.create(payload)
+        self.worker.create({**payload, 'outputPolicy': 'new'})
+        self.assertEqual(self.wait()['output'], 'face-codeformer-2.png')
+
+    def test_waiting_jobs_reserve_output_names(self):
+        lock = self.base / 'gpu.lock'
+        self.worker = api.Worker(self.root, self.state, gpu_lock=lock)
+        payload = dict(path=self.source.name, model='kiyo-ltx-v1', sampleStart=3, outputPolicy='ask')
+        with lock.open('a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            first = self.worker.create(payload)
+            for policy in ('ask', 'overwrite'):
+                with self.assertRaises(api.OutputConflict) as conflict:
+                    self.worker.create({**payload, 'sampleStart': 4, 'outputPolicy': policy})
+                self.assertEqual(conflict.exception.path, first['target'])
+                self.assertFalse(conflict.exception.can_overwrite)
+            second = self.worker.create({**payload, 'sampleStart': 4, 'outputPolicy': 'new'})
+            self.assertNotEqual(first['target'], second['target'])
+        self.assertEqual(self.wait()['status'], 'done')
+        self.assertEqual([job['output'] for job in self.worker.list()], [second['target'], first['target']])
+
     def test_rejects_paths_symlinks_and_arbitrary_arguments(self):
         outside = self.base / 'outside.mp4'
         outside.write_bytes(b'private')
@@ -165,20 +245,28 @@ if source!=b'skip':Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'result f
         self.assertTrue(job['skipCheck'])
         self.assertIn('--skip-check', self.commands[-1])
 
-    def test_single_job_and_cancel_process_group(self):
+    def test_kiyo_queue_runs_one_at_a_time_and_keeps_each_jobs_options(self):
         self.source.write_bytes(b'wait')
-        job = self.worker.create({'path': self.source.name})
+        first = self.worker.create({'path': self.source.name})
         try:
-            deadline = time.monotonic() + 3
-            while self.worker.process is None and time.monotonic() < deadline:
-                time.sleep(.01)
-            with self.assertRaises(RuntimeError):
-                self.worker.create({'path': self.source.name})
-            self.worker.cancel(job['id'])
-            self.assertEqual(self.wait()['status'], 'cancelled')
+            self.wait_for_process()
+            second = self.root / 'second.mp4'
+            third = self.root / 'third.mp4'
+            for path in (second, third):
+                path.write_bytes(b'video fixture')
+            self.worker.create(dict(path=second.name, model='kiyo-ltx-v1', sensitivity='high', skipCheck=True, sampleStart=7))
+            self.worker.create(dict(path=third.name, model='kiyo-v4', max1080=False))
+            self.assertEqual([job['status'] for job in self.worker.list()], ['queued', 'queued', 'running'])
+            self.assertEqual(len(self.commands), 1)
         finally:
-            self.worker.cancel(job['id'])
+            self.worker.cancel(first['id'])
             self.wait()
+        self.assertEqual([job['status'] for job in self.worker.list()], ['done', 'done', 'cancelled'])
+        self.assertEqual([Path(cmd[2]).name for cmd in self.commands], [self.source.name, second.name, third.name])
+        self.assertIn('--skip-check', self.commands[1])
+        self.assertEqual(self.commands[1][self.commands[1].index('--start')+1], '7')
+        self.assertEqual(self.commands[1][self.commands[1].index('--sensitivity')+1], 'high')
+        self.assertNotIn('--max-1080p', self.commands[2])
 
     def test_failure_skip_and_restart_recovery(self):
         for source, status in [(b'fail', 'error'), (b'skip', 'skipped')]:

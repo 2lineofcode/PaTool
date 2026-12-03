@@ -14,27 +14,29 @@ import (
 )
 
 type service struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Category    string `json:"category"`
-	Port        int    `json:"port"`
-	Path        string `json:"path"`
-	Internal    bool   `json:"internal"`
-	Online      bool   `json:"online"`
-	Latency     int64  `json:"latencyMs"`
-	Version     string `json:"version,omitempty"`
-	target      string
-	versionURL  string
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Category     string `json:"category"`
+	Port         int    `json:"port"`
+	Path         string `json:"path"`
+	Internal     bool   `json:"internal"`
+	Online       bool   `json:"online"`
+	Latency      int64  `json:"latencyMs"`
+	Version      string `json:"version,omitempty"`
+	QueueEnabled bool   `json:"queueEnabled,omitempty"`
+	target       string
+	versionURL   string
 }
 
 var services = []service{
 	{ID: "kiyo", Name: "Kiyo / LTX", Description: "Kukkiri video worker.", Category: "Video", target: "http://kiyo-worker:9010/health", versionURL: "http://kiyo-worker:9010/health"},
+	{ID: "restore", Name: "Restorasi wajah", Description: "Worker restorasi wajah opsional.", Category: "Video", target: "http://restore-worker:9010/health", versionURL: "http://restore-worker:9010/health"},
 	{ID: "ffmate", Name: "FFmate", Description: "Compress video dengan NVIDIA NVENC.", Category: "Video", target: "http://ffmate:3000/health", versionURL: "http://ffmate:3000/swagger/doc.json"},
 	{ID: "browser", Name: "Chromium", Description: "Browser remote dengan extension.", Category: "Download", target: "http://browser:5800/", versionURL: "http://browser:5800/patool-version.json"},
 	{ID: "whisper", Name: "Whisper ASR", Description: "Ubah audio dan video menjadi teks atau subtitle.", Category: "Audio", Port: 9000, Path: "/docs", target: "http://whisper:9000/docs", versionURL: "http://whisper:9000/openapi.json"},
 	{ID: "subtitles", Name: "JP → ID", Description: "Audio Jepang menjadi subtitle bahasa Indonesia.", Category: "Subtitle", Port: 9001, Path: "/docs", target: "http://subtitles:9001/docs"},
-	{ID: "translate", Name: "Hy-MT2", Description: "Penerjemah lokal Inggris → Indonesia.", Category: "Internal", Internal: true, target: "http://translate:5000/health"},
+	{ID: "translate", Name: "Translate", Description: "Penerjemah lokal Inggris → Indonesia.", Category: "Internal", Internal: true, target: "http://translate:5000/health"},
 }
 
 var client = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
@@ -53,32 +55,33 @@ func probe(ctx context.Context, url string) (bool, int64) {
 	return res.StatusCode >= 200 && res.StatusCode < 400 || res.StatusCode == 401 || res.StatusCode == 403, time.Since(start).Milliseconds()
 }
 
-func serviceVersion(ctx context.Context, url string) string {
+func serviceMetadata(ctx context.Context, url string) (string, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return ""
+		return "", false
 	}
 	var metadata struct {
-		Version string `json:"version"`
-		Info    struct {
+		Version      string `json:"version"`
+		QueueEnabled bool   `json:"queueEnabled"`
+		Info         struct {
 			Version string `json:"version"`
 		} `json:"info"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&metadata); err != nil {
-		return ""
+		return "", false
 	}
 	if metadata.Version != "" {
-		return metadata.Version
+		return metadata.Version, metadata.QueueEnabled
 	}
-	return metadata.Info.Version
+	return metadata.Info.Version, metadata.QueueEnabled
 }
 
 type snapshot struct {
@@ -140,7 +143,7 @@ func statusHandler(items []service, directory string) http.HandlerFunc {
 					item := &results[i]
 					item.Online, item.Latency = probe(r.Context(), item.target)
 					if item.Online && item.versionURL != "" {
-						item.Version = serviceVersion(r.Context(), item.versionURL)
+						item.Version, item.QueueEnabled = serviceMetadata(r.Context(), item.versionURL)
 					}
 				}(i)
 			}

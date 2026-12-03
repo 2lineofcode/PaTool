@@ -25,6 +25,7 @@ config:
 appdata:
 	mkdir -p -m 700 .appdata .appdata/job-logs .appdata/downloads
 	mkdir -p -m 700 .appdata/whisper-cache .appdata/kiyo .appdata/kiyo-weights
+	mkdir -p -m 700 .appdata/restore .appdata/restore-weights .appdata/video-gpu
 	mkdir -p -m 700 .appdata/hy-mt2
 translate-model: appdata
 	sh deploy/models/translate.sh
@@ -49,7 +50,7 @@ ifneq ($(filter patool,$(or $(strip $(SERVICE)),patool)),)
 		fi'
 endif
 down:
-	$(COMPOSE) down
+	$(COMPOSE) --profile '*' down
 restart:
 	$(COMPOSE) restart $(SERVICE)
 logs:

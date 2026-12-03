@@ -1,5 +1,6 @@
-"""Private HTTP worker for the existing Kukkiri CLI; no shell or Docker socket."""
+"""Private job API for the Kiyo and Restore worker containers."""
 import contextlib
+import fcntl
 import json
 import math
 import os
@@ -17,28 +18,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import version
 
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.mov', '.webm', '.m4v', '.avi', '.ts', '.mpg', '.mpeg', '.ogv'}
+PHOTO_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp'}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
 
-def source_path(root, value):
+def source_path(root, value, extensions=VIDEO_EXTENSIONS):
     if not isinstance(value, str) or not value or value.startswith('/'):
-        raise ValueError('Path video tidak valid.')
+        raise ValueError('Path media tidak valid.')
     parts = value.split('/')
     if any(not part or part.startswith('.') or any(ord(c) < 32 for c in part) for part in parts):
-        raise ValueError('Path video tidak valid.')
+        raise ValueError('Path media tidak valid.')
     candidate = root / value
     for index in range(1, len(parts) + 1):
         if root.joinpath(*parts[:index]).is_symlink():
             raise ValueError('Symlink tidak didukung.')
     resolved = candidate.resolve(strict=True)
     resolved.relative_to(root.resolve())
-    if not resolved.is_file() or resolved.suffix.lower() not in VIDEO_EXTENSIONS or not resolved.stat().st_size:
-        raise ValueError('Pilih file video yang tidak kosong.')
+    if not resolved.is_file() or resolved.suffix.lower() not in extensions or not resolved.stat().st_size:
+        raise ValueError('Pilih file media yang tidak kosong dan formatnya didukung.')
     return resolved
 
 
 def settings(payload):
-    if not isinstance(payload, dict) or set(payload) - {'path', 'model', 'sensitivity', 'max1080', 'skipCheck', 'outputPolicy', 'sampleStart'}:
+    if not isinstance(payload, dict) or set(payload) - {'path', 'model', 'sensitivity', 'max1080', 'skipCheck', 'outputPolicy', 'sampleStart', 'fidelity'}:
         raise ValueError('Permintaan tidak valid.')
     if payload.get('outputPolicy', '') not in ('', 'ask', 'new', 'overwrite'):
         raise ValueError('Pilihan file hasil tidak valid.')
@@ -52,9 +54,20 @@ def settings(payload):
     skip_check = payload.get('skipCheck', False)
     if type(skip_check) is not bool:
         raise ValueError('Opsi pemeriksaan awal tidak valid.')
-    if model not in ('kiyo-v4', 'kiyo-ltx-v1') or sensitivity not in ('normal', 'low', 'high') or type(limit) is not bool:
-        raise ValueError('Model atau opsi Kiyo tidak valid.')
+    if model not in ('kiyo-v4', 'kiyo-ltx-v1', 'codeformer') or sensitivity not in ('normal', 'low', 'high') or type(limit) is not bool:
+        raise ValueError('Model atau opsi restorasi tidak valid.')
+    if model == 'codeformer':
+        fidelity = payload.get('fidelity')
+        if type(fidelity) not in (int, float) or not 0 <= fidelity <= 1 or 'sampleStart' in payload:
+            raise ValueError('Opsi CodeFormer tidak valid.')
+    elif 'fidelity' in payload:
+        raise ValueError('Fidelity hanya tersedia untuk CodeFormer.')
     return model, sensitivity, limit, skip_check
+
+
+def output_task(model, sample):
+    task = {'kiyo-ltx-v1': 'ltx', 'kiyo-v4': 'kiyo', 'codeformer': 'codeformer'}[model]
+    return 'sample-' + task if sample else task
 
 
 class OutputConflict(Exception):
@@ -63,19 +76,23 @@ class OutputConflict(Exception):
 
 
 class Worker:
-    def __init__(self, root, state):
+    def __init__(self, root, state, engine='kiyo', gpu_lock=None):
         self.root, self.state = Path(root), Path(state)
+        self.engine, self.gpu_lock = engine, gpu_lock
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.lock = threading.RLock()
         self.active = None
         self.process = None
         self.cancel_requested = False
+        self.dispatching = False
         file = self.state / 'jobs.json'
         self.jobs = json.loads(file.read_text()) if file.exists() else []
         for job in self.jobs:
-            if job['status'] in ('queued', 'running', 'cancelling'):
+            if job['status'] in ('running', 'cancelling'):
                 job.update(status='error', error='Worker restart; job terputus. File parsial tetap disimpan.')
         self.save()
+        if any(job['status'] == 'queued' for job in self.jobs):
+            self.start_queue()
 
     def save(self):
         temporary = self.state / 'jobs.json.tmp'
@@ -99,40 +116,113 @@ class Worker:
         with self.lock:
             return [{**job, 'log': self.log(job['id'])} for job in self.jobs]
 
+    def choose_output(self, source, task, extension, policy, exclude=None):
+        root = self.root.resolve()
+        occupied = {job.get('target') for job in self.jobs
+                    if job['id'] != exclude and job['status'] in ('queued', 'running', 'cancelling')}
+        target = source.with_name(f'{source.stem}-{task}{extension}')
+        relative = str(target.relative_to(root))
+        if policy in ('ask', 'overwrite'):
+            exists = os.path.lexists(target)
+            can_overwrite = relative not in occupied and (not exists or stat.S_ISREG(target.lstat().st_mode))
+            if not can_overwrite or (policy == 'ask' and exists):
+                raise OutputConflict(relative, can_overwrite)
+            return target
+        number = 1
+        while relative in occupied or os.path.lexists(target):
+            number += 1
+            target = source.with_name(f'{source.stem}-{task}-{number}{extension}')
+            relative = str(target.relative_to(root))
+        return target
+
+    def acquire_gpu(self):
+        if self.gpu_lock is None:
+            return None
+        gpu = Path(self.gpu_lock).open('a')
+        try:
+            fcntl.flock(gpu, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            gpu.close()
+            raise
+        return gpu
+
+    def start_queue(self):
+        if not self.dispatching:
+            self.dispatching = True
+            threading.Thread(target=self.dispatch_queue, daemon=True).start()
+
+    def dispatch_queue(self):
+        photo = self.engine == 'restore'
+        extensions = PHOTO_EXTENSIONS if photo else VIDEO_EXTENSIONS
+        prefix = 'restore-' if photo else 'kiyo-'
+        filename = 'result.png' if photo else 'result.mp4'
+        while True:
+            with self.lock:
+                # History is stored newest first. Start the oldest job still waiting.
+                job = next((job for job in reversed(self.jobs) if job['status'] == 'queued'), None)
+                if job is None:
+                    self.dispatching = False
+                    return
+                gpu = None
+                try:
+                    gpu = self.acquire_gpu()
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    job.update(status='error', error='Slot GPU tidak dapat dibuka.')
+                else:
+                    try:
+                        source = source_path(self.root, job['input'], extensions)
+                        output = source.parent / (prefix + job['id']) / filename
+                        output.parent.mkdir()
+                    except (ValueError, OSError):
+                        if gpu is not None:
+                            gpu.close()
+                        job.update(status='error', error='File sumber atau folder hasil tidak tersedia.')
+                    else:
+                        job['output'] = str(output.relative_to(self.root.resolve()))
+                        self.active, self.cancel_requested = job['id'], False
+
+                if job['status'] == 'error':
+                    job['finishedAt'] = time.time_ns() // 1_000_000
+                    try:
+                        self.save()
+                    except OSError:
+                        traceback.print_exc()
+                    continue
+            if self.active == job['id']:
+                self.run(job, source, output, gpu)
+            else:
+                time.sleep(1)
+
     def create(self, payload):
         model, sensitivity, limit, skip_check = settings(payload)
-        source = source_path(self.root, payload.get('path'))
+        photo = model == 'codeformer'
+        if photo != (self.engine == 'restore'):
+            raise ValueError('Model tidak tersedia di worker ini.')
+        source = source_path(self.root, payload.get('path'), PHOTO_EXTENSIONS if photo else VIDEO_EXTENSIONS)
+        extension = '.png' if photo else '.mp4'
         with self.lock:
-            if self.active:
-                raise RuntimeError('Masih ada job Kiyo yang berjalan.')
             policy = payload.get('outputPolicy', '')
-            task = 'ltx' if model == 'kiyo-ltx-v1' else 'kiyo'
-            if 'sampleStart' in payload:
-                task = 'sample-' + task
-            target = source.with_name(f'{source.stem}-{task}.mp4')
-            if policy in ('ask', 'overwrite') and os.path.lexists(target):
-                can_overwrite = stat.S_ISREG(target.lstat().st_mode)
-                if policy == 'ask' or not can_overwrite:
-                    raise OutputConflict(str(target.relative_to(self.root.resolve())), can_overwrite)
+            task = output_task(model, 'sampleStart' in payload)
+            target = self.choose_output(source, task, extension, policy)
             job_id = uuid.uuid4().hex
-            directory = source.parent / ('kiyo-' + job_id)
-            directory.mkdir()  # A dedicated directory prevents overwriting any existing media.
-            output = directory / 'result.mp4'
             job = dict(id=job_id, input=payload['path'], model=model, sensitivity=sensitivity,
-                       max1080=limit, skipCheck=skip_check, outputPolicy=policy, status='queued', output=str(output.relative_to(self.root.resolve())),
+                       max1080=limit, skipCheck=skip_check, outputPolicy=policy, status='queued', output='',
+                       target=str(target.relative_to(self.root.resolve())),
                        createdAt=int(time.time()), error='')
             if 'sampleStart' in payload:
                 job['sample'] = dict(start=payload['sampleStart'], duration=60)
+            if photo:
+                job['fidelity'] = payload['fidelity']
             old_jobs = self.jobs
             self.jobs = [job, *old_jobs]
             try:
                 self.save()
             except OSError:
                 self.jobs = old_jobs
-                directory.rmdir()
                 raise
-            self.active, self.cancel_requested = job_id, False
-            threading.Thread(target=self.run, args=(job, source, output), daemon=True).start()
+            self.start_queue()
             return dict(job)
 
     @staticmethod
@@ -162,6 +252,14 @@ class Worker:
                 job['status'] = 'cancelling'
                 self.save()
                 self.terminate(self.process)
+            elif job['status'] == 'queued':
+                job.update(status='cancelled', finishedAt=time.time_ns() // 1_000_000)
+                try:
+                    self.save()
+                except OSError:
+                    job.pop('finishedAt')
+                    job['status'] = 'queued'
+                    raise
             return {'ok': True}
 
     def archive_log(self, job_id):
@@ -191,14 +289,20 @@ class Worker:
                     raise
             (self.state / (job_id + '.log')).unlink(missing_ok=True)
 
-    def run(self, job, source, output):
+    def run(self, job, source, output, gpu):
         command = ['kukkiri', 'restore', str(source), '-o', str(output), '--model', job['model'],
                    '--weights', '/weights', '--sensitivity', job['sensitivity']]
+        env = {**os.environ, 'PYTHONUNBUFFERED': '1'}
+        engine = 'Kukkiri'
+        if job['model'] == 'codeformer':
+            engine = 'CodeFormer'
+            command = ['python3', '/opt/codeformer/patool_codeformer.py', str(source), '-o', str(output),
+                       '--fidelity', str(job['fidelity'])]
         if job.get('sample'):
             command.extend(['--start', str(job['sample']['start']), '--duration', str(job['sample']['duration'])])
-        if job.get('skipCheck', False):
+        if job.get('skipCheck', False) and engine == 'Kukkiri':
             command.append('--skip-check')
-        if job['max1080']:
+        if job['max1080'] and engine != 'CodeFormer':
             command.append('--max-1080p')
         try:
             with (self.state / (job['id'] + '.log')).open('wb') as log:
@@ -207,8 +311,10 @@ class Worker:
                     if self.cancel_requested:
                         job['status'] = 'cancelled'
                         return
+                    # The subprocess keeps the lease if its worker exits first.
                     self.process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
-                                                    start_new_session=True, env={**os.environ, 'PYTHONUNBUFFERED': '1'})
+                                                    start_new_session=True, env=env,
+                                                    pass_fds=(gpu.fileno(),) if gpu else ())
                     job['status'] = 'running'
                     job['startedAt'] = time.time_ns() // 1_000_000
                     self.save()
@@ -217,30 +323,34 @@ class Worker:
                     if self.cancel_requested:
                         job['status'] = 'cancelled'
                     elif code != 0:
-                        job.update(status='error', error=f'Kukkiri berhenti (exit code {code}). Lihat log.')
+                        job.update(status='error', error=f'{engine} berhenti (exit code {code}). Lihat log.')
                     elif output.is_file() and output.stat().st_size > 0:
-                        task = 'ltx' if job['model'] == 'kiyo-ltx-v1' else 'kiyo'
-                        if job.get('sample'):
-                            task = 'sample-' + task
-                        number = 1
+                        task = output_task(job['model'], job.get('sample'))
+                        policy = job.get('outputPolicy', '')
+                        if policy == 'overwrite' or not job.get('target'):
+                            target = self.choose_output(source, task, output.suffix, policy, exclude=job['id'])
+                        else:
+                            target = self.root.resolve() / job['target']
                         while True:
-                            suffix = '' if number == 1 else f'-{number}'
-                            target = source.with_name(f'{source.stem}-{task}{suffix}.mp4')
                             try:
-                                if job.get('outputPolicy') == 'overwrite':
+                                if policy == 'overwrite':
                                     os.replace(output, target)
                                 else:
                                     os.link(output, target)
                                 break
                             except FileExistsError:
-                                if job.get('outputPolicy') == 'ask':
+                                if policy == 'ask':
                                     raise
-                                number += 1
+                                target = self.choose_output(source, task, output.suffix, 'new', exclude=job['id'])
                         job.update(status='done', output=str(target.relative_to(self.root.resolve())))
                         with contextlib.suppress(OSError):
                             output.unlink(missing_ok=True)
                     else:
-                        job.update(status='skipped', error='Kukkiri tidak menghasilkan output; file ditolak atau tidak perlu diproses. Lihat log.')
+                        message = {
+                            'CodeFormer': 'Tidak ada wajah yang terdeteksi. Lihat log.',
+                            'Kukkiri': 'Kukkiri tidak menghasilkan output; file ditolak atau tidak perlu diproses. Lihat log.',
+                        }[engine]
+                        job.update(status='skipped', error=message)
         except Exception:
             traceback.print_exc()
             with self.lock:
@@ -248,7 +358,11 @@ class Worker:
                 job.update(status='error', error='Worker gagal menjalankan/menyimpan job. Periksa izin, disk, dan log worker.')
         finally:
             with self.lock:
+                if gpu is not None:
+                    gpu.close()
                 with contextlib.suppress(OSError):
+                    if job['model'] == 'codeformer' and job['status'] != 'done':
+                        output.unlink(missing_ok=True)
                     output.parent.rmdir()
                 job['finishedAt'] = time.time_ns() // 1_000_000
                 self.active, self.process = None, None
@@ -273,7 +387,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/health':
-            self.reply(200, {'status': 'ok', 'version': version('kukkiri')})
+            engine = self.server.worker.engine
+            release = os.environ.get('RESTORE_VERSION', '') if engine == 'restore' else version('kukkiri')
+            self.reply(200, {'status': 'ok', 'version': release, 'queueEnabled': True})
         elif self.path == '/jobs':
             self.reply(200, self.server.worker.list())
         elif re.fullmatch(r'/jobs/[a-f0-9]{32}/log', self.path):
@@ -318,8 +434,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(409, {'code': 'output_exists', 'path': error.path, 'canOverwrite': error.can_overwrite})
         except (ValueError, FileNotFoundError):
             self.reply(400, {'error': 'File, model, atau opsi tidak valid.'})
-        except RuntimeError:
-            self.reply(409, {'error': 'Masih ada job Kiyo yang berjalan.'})
+        except RuntimeError as error:
+            self.reply(409, {'error': str(error)})
         except KeyError:
             self.reply(404, {'error': 'Job tidak ditemukan.'})
         except OSError:
@@ -327,7 +443,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    worker = Worker('/downloads', '/data/patool-kiyo')
+    engine = os.environ.get('VIDEO_WORKER', 'kiyo')
+    state = '/data' if engine == 'restore' else '/data/patool-kiyo'
+    worker = Worker('/downloads', state, engine, '/gpu-lock/restoration.lock')
     server = ThreadingHTTPServer(('0.0.0.0', 9010), Handler)
     server.worker = worker
     server.serve_forever()

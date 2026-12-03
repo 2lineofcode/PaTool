@@ -123,9 +123,9 @@ Whisper dan server llama.cpp memakai image upstream.
 
 Halaman Subtitle dan context menu **Buat subtitle** di Files menerima video/audio dalam Downloads. Pilih bahasa sumber Auto/Jepang/English/Indonesia dan output SRT bahasa asli atau English. Output Indonesia tersedia untuk sumber Jepang, memakai bridge JP → Inggris (Whisper) → Indonesia (Hy-MT2-7B). Hy-MT2 menerjemahkan hingga 20 baris sekaligus dan memakai dua baris sebelumnya sebagai konteks. Timestamp berasal dari Whisper. Saat memuat model, llama.cpp menargetkan sisa VRAM 4 GiB dan menaruh sebagian layer di RAM bila perlu. Terjemahan bisa lebih lambat saat GPU dipakai bersama. Hy-MT2 melepas model dari GPU setelah 60 detik idle.
 
-Patool mengirim file ke Whisper secara streaming multipart, tanpa menampung video di RAM dan tanpa tambahan engine/container. Satu job Patool aktif pada satu waktu. Job berjalan di background, tetap aktif saat browser ditutup/pindah halaman; polling status setiap 2 detik. UI menunjukkan progres pengiriman yang nyata, lalu status processing indeterminate karena API Whisper tidak memberi persentase inferensi. Tidak ada tombol cancel karena memutus HTTP belum tentu menghentikan inferensi GPU upstream. Service Whisper menjalankan model `ASR_MODEL` dengan faster-whisper pada CUDA float16.
+Patool memproses satu job Subtitle per giliran sesuai urutan submit. Antrean tersimpan saat browser ditutup atau PaTool direstart, dan job yang menunggu bisa dibatalkan. Media mulai dikirim ke Whisper secara streaming saat job mendapat giliran. UI menunjukkan progres pengiriman, lalu status pemrosesan. Service Whisper menjalankan model `ASR_MODEL` dengan faster-whisper pada CUDA float16.
 
-SRT UTF-8 maksimal 5 MiB disimpan di folder sumber dengan nama unik `subtitles-<bahasa>-<id>.srt`, memakai temp file + atomic rename tanpa overwrite. Hasil kosong (tidak ada ucapan), upstream gagal, atau SRT invalid ditampilkan sebagai error dan tidak dipublikasikan. Download SRT, Lihat SRT (viewer yang sudah ada), dan Buka folder tersedia setelah sukses. Input tetap utuh.
+SRT UTF-8 maksimal 5 MiB disimpan di folder sumber sebagai `<nama>-sub-<bahasa>.srt`. Setiap job mencadangkan nama hasil saat masuk antrean. Jika nama sudah dipakai, pilih nama baru atau timpa bila tersedia. Hasil kosong, upstream gagal, atau SRT invalid ditampilkan sebagai error. Input tetap utuh.
 
 Riwayat job Subtitle, Kiyo dan Compress serta perubahan status disimpan di tabel `jobs` dan `job_events` pada `.appdata/patool.sqlite`. Kolom `start_time` dan `end_time` memakai Unix epoch dalam milidetik, dan `duration` menyimpan selisihnya dalam milidetik. Timestamp job lama yang tidak tercatat bernilai NULL. Subtitle mencatat detail error HTTP yang tersedia. Restart Patool menandai subtitle aktif sebagai terputus; file SRT yang sudah selesai tetap ada di Files. Timeout upstream 2 jam. Gunakan Buka Whisper untuk akses API langsung. Endpoint `GET /api/subtitles`, `POST /api/subtitles` (JSON `path`, `language`, `mode`) membatasi file melalui `os.Root`, memvalidasi opsi dan memasang cross-origin protection untuk mutasi. Tes: `go test -race ./...`, `node web/tests/subtitle-jobs.test.ts`.
 
@@ -139,7 +139,9 @@ Path relatif di template dihitung dari `deploy/compose.yaml`, termasuk saat mema
 
 ## FFmate
 
-Buka panel **Compress** setelah login ke Patool. Backend Patool mengakses FFmate lewat `http://ffmate:3000` di jaringan Docker. API, UI, Swagger, dan health FFmate hanya tersedia di jaringan Docker.
+Buka panel **Compress** untuk mengantrekan video penuh atau sample. FFmate menjalankan satu job per giliran. Job yang masih menunggu bisa dibatalkan dari panel yang sama. Backend Patool mengakses FFmate lewat `http://ffmate:3000` di jaringan Docker. API, UI, Swagger, dan health FFmate hanya tersedia di jaringan Docker.
+
+Di **Atur preset**, pilih **Container** MP4 atau MKV. Preset lama memakai MP4. MKV ditulis langsung saat encode dan bisa diunduh dari hasil Compress. Untuk Quick Look di Mac dengan ekstensi QuickLook Video, pilih AV1 + MKV.
 
 Binary FFmate resmi dipin digest pada `deploy/ffmate/Dockerfile`. Runtime memakai Debian dan paket FFmpeg karena FFmpeg Alpine bawaan upstream tidak menyertakan NVENC; container berjalan sebagai `PATOOL_UID`. SQLite/preset/antrean tersimpan di volume `patool_ffmate-db`, termasuk setelah `make down`. Downloads dipasang read-write di `/downloads`. GPU NVIDIA tersedia untuk NVENC, satu job aktif (`MAX_CONCURRENT_TASKS=1`). FFmate hanya memproses job yang dikirim; tidak ada watchfolder otomatis. Pilih output file berbeda dari input untuk mempertahankan sumber.
 
@@ -262,3 +264,18 @@ Footer menampilkan throughput jaringan server (↓ terima/download, ↑ kirim/up
 Chromium memasang folder Downloads host di **dua path**: `/output` dan `/config/Downloads`. Extension yang menyimpan ke path lama `/config/Downloads` kini menulis ke folder host yang sama. File lama pada volume profil tetap tersimpan sebagai backup (tertutup bind mount); recovery membaca volume `browser-config` secara langsung, tanpa menimpa file yang sudah ada.
 
 Fix dialog Save GTK: Glycin memuat ikon SVG melalui bubblewrap; Docker AppArmor default memblokir mount pada namespace loader dan menyebabkan GTK assertion/SIGABRT. Service Browser memakai profil `BROWSER_APPARMOR_PROFILE` (default `unconfined`), dengan seccomp dan sandbox Chromium tetap aktif. Tambahan syscall mount/umount2/pivot_root diperlukan bubblewrap di user namespace; UID aplikasi mengikuti `PATOOL_UID`. Uji regresi: native Save dialog, konfirmasi melalui remote desktop, file sintetis benar-benar muncul pada Downloads host, dan ID proses browser tidak berubah.
+
+## Restore wajah (opsional)
+
+Aktifkan dengan `make up SERVICE=restore-worker`. Worker ini memakai image sendiri, endpoint `/api/restore`, serta direktori `RESTORE_DATA_DIR` dan `RESTORE_WEIGHTS_DIR` sendiri. Panel Restorasi wajah tetap dapat membuka hasil dan log lama saat worker offline. Riwayat KEEP lama tersedia sebagai arsip. File sumber tetap di Downloads.
+
+- **Foto · CodeFormer** menerima JPG, PNG, dan WebP serta menghasilkan PNG pada resolusi asli. Panel menyediakan pembanding foto dan pengaturan Fidelity. Bobot diunduh saat dibutuhkan dan disimpan di `RESTORE_WEIGHTS_DIR/codeformer`. [Lisensi upstream CodeFormer](https://github.com/sczhou/CodeFormer/blob/b33cc7d639d6545bfcccc7e0bc6ae51f24e79c2b/LICENSE) membatasi penggunaan untuk tujuan nonkomersial.
+
+- **Matikan atau restart Restore** dengan `docker compose --env-file .env -f deploy/compose.yaml --profile restore stop restore-worker` atau `make restart SERVICE=restore-worker`. Tunggu job di worker yang dituju selesai sebelum stop, recreate, atau restart.
+- **Giliran GPU** dipakai bersama Kiyo dan Restore, termasuk `make kiyo`. Setiap worker memproses antreannya sesuai urutan submit dan otomatis memulai satu job saat slot GPU kosong. Job yang masih menunggu tetap tercatat saat workernya direstart.
+
+## Mengganti layanan lain
+
+- **Whisper** memakai image berpaku digest secara default, bisa dioverride lewat `WHISPER_IMAGE`. Ganti model lewat `ASR_MODEL`, lalu `make up SERVICE=whisper`. Cache model ada di `WHISPER_CACHE_DIR`.
+- **Translate** memakai satu GGUF dari `TRANSLATE_MODELS_DIR` dan `TRANSLATE_MODEL_FILE`. Letakkan model pilihan di direktori tersebut, ubah nama file di `.env`, lalu `make up SERVICE=translate`. Bridge Subtitle memakai alias yang sama untuk setiap model. Jalur JP → ID memakai Translate, sedangkan bahasa asli dan English langsung memakai Whisper.
+- **FFmate** dan **Browser** bisa di-stop atau di-start per service. Pertahankan volume `ffmate-db` atau `browser-config` agar riwayat FFmate dan profil Chromium ikut tersimpan.

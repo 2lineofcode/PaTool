@@ -7,6 +7,7 @@ import (
 
 type compressionOptions struct {
 	Engine       string `json:"engine,omitempty"`
+	Container    string `json:"container,omitempty"`
 	TargetSizeMB int    `json:"targetSizeMB,omitempty"`
 	Codec        string `json:"codec"`
 	Mode         string `json:"mode"`
@@ -18,6 +19,12 @@ type compressionOptions struct {
 }
 
 func normalizeCompression(o compressionOptions) (compressionOptions, error) {
+	if o.Container == "" {
+		o.Container = "mp4"
+	}
+	if o.Container != "mp4" && o.Container != "mkv" {
+		return o, fmt.Errorf("Container harus MP4 atau MKV.")
+	}
 	if o.Engine == "" {
 		o.Engine = "gpu"
 	}
@@ -103,11 +110,14 @@ func compressionCommand(options compressionOptions) (string, error) {
 	if o.AudioBitrate == -2 {
 		audio = "-map 0:a:0? -c:a copy"
 	}
-	tag := ""
-	if o.Codec == "hevc" {
-		tag = " -tag:v hvc1"
+	containerArgs := ""
+	if o.Container == "mp4" {
+		containerArgs = " -movflags +faststart"
+		if o.Codec == "hevc" {
+			containerArgs += " -tag:v hvc1"
+		}
 	}
-	return fmt.Sprintf("-nostdin -n -i ${INPUT_FILE} -map 0:v:0 %s -c:v %s %s %s%s%s -movflags +faststart%s ${OUTPUT_FILE}", audio, encoder, encoderArgs, rate, filterArgs, pixelFormat, tag), nil
+	return fmt.Sprintf("-nostdin -n -i ${INPUT_FILE} -map 0:v:0 %s -c:v %s %s %s%s%s%s ${OUTPUT_FILE}", audio, encoder, encoderArgs, rate, filterArgs, pixelFormat, containerArgs), nil
 }
 
 // Reserve 5% for muxing and rate-control variation; VBR is not a strict byte cap.

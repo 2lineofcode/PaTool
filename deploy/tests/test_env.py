@@ -18,7 +18,7 @@ class EnvTests(unittest.TestCase):
     def compose(self, env, env_file='.env.example'):
         return subprocess.run(
             ['docker', 'compose', '--env-file', env_file, '-f',
-             'deploy/compose.yaml', '--profile', 'tools', 'config', '--format', 'json'],
+             'deploy/compose.yaml', '--profile', '*', 'config', '--format', 'json'],
             cwd=ROOT, env=env, capture_output=True, text=True)
 
     def test_template_covers_compose_inputs_without_duplicate_keys(self):
@@ -36,6 +36,7 @@ class EnvTests(unittest.TestCase):
         cache_mounts = {
             'whisper': {'/cache': 'whisper-cache'},
             'kiyo-worker': {'/data': 'kiyo', '/weights': 'kiyo-weights'},
+            'restore-worker': {'/data': 'restore', '/weights': 'restore-weights'},
             'kiyo': {'/data': 'kiyo', '/weights': 'kiyo-weights'},
             'translate': {'/models': 'hy-mt2'},
         }
@@ -85,6 +86,15 @@ class EnvTests(unittest.TestCase):
         whisper = json.loads(result.stdout)['services']['whisper']
         self.assertEqual(whisper['environment']['ASR_MODEL'], 'large-v3')
 
+    def test_translation_model_can_be_swapped_in_configuration(self):
+        env = self.clean_environment() | {'TRANSLATE_MODEL_FILE': 'other.gguf', 'TRANSLATE_MODELS_DIR': '/srv/experiments'}
+        result = self.compose(env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        translate = json.loads(result.stdout)['services']['translate']
+        self.assertIn('/models/other.gguf', translate['command'])
+        self.assertIn('patool-translate', translate['command'])
+        self.assertEqual(translate['volumes'][0]['source'], '/srv/experiments')
+
     def test_browser_can_use_a_host_apparmor_profile(self):
         env = self.clean_environment() | {'BROWSER_APPARMOR_PROFILE': 'patool-browser'}
         result = self.compose(env)
@@ -98,6 +108,7 @@ class EnvTests(unittest.TestCase):
             'browser': {'/output', '/config/Downloads'},
             'ffmate': {'/downloads'},
             'kiyo-worker': {'/downloads'},
+            'restore-worker': {'/downloads'},
             'kiyo': {'/downloads'},
         }
         for service, targets in media_mounts.items():
