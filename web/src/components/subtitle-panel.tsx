@@ -1,8 +1,8 @@
 import { useStoredPreference } from '@/lib/use-stored-preference'
 import { useOutputConflict } from '@/components/use-output-conflict'
-import { JobMoreMenu } from '@/components/job-more-menu'
+import { JobCardActions } from '@/components/job-card-actions'
 import { SubtitleIcon } from '@hugeicons/core-free-icons'
-import { Badge } from '@/components/ui/badge'
+import { JobCardHeading } from '@/components/job-card-heading'
 import { JobEmptyState } from '@/components/job-empty-state'
 import { JobQueueHeading, useHideCompleted } from '@/components/job-queue-heading'
 import { useEffect, useState } from 'react'
@@ -19,7 +19,6 @@ import type { JobTimes } from '@/components/job-timing'
 
 type Job = JobTimes & { id: string; input: string; language: string; mode: string; status: string; uploaded: number; size: number; output?: string; outputSize?: number; error?: string; hasLog?: boolean }
 const initialMedia = () => new URLSearchParams(location.search).get('media') ?? ''
-const parent = (path: string) => path.split('/').slice(0, -1).join('/')
 const active = (job: Job) => ['queued', 'uploading', 'processing'].includes(job.status)
 async function responseJSON<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error((await response.text()).trim() || `Permintaan gagal (${response.status}).`)
@@ -51,10 +50,10 @@ export function SubtitlePanel() {
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [])
-  async function submit() {
+  async function submit(from?: Job) {
     setBusy(true); setError('')
     try {
-      const job = await outputConflict.submit<Job>('/api/subtitles', { path: media, language, mode })
+      const job = await outputConflict.submit<Job>('/api/subtitles', { path: from?.input ?? media, language: from?.language ?? language, mode: from?.mode ?? mode })
       if (!job) return
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
     } catch (e) { setError(e instanceof Error ? e.message : 'Subtitle gagal dimulai.') }
@@ -87,21 +86,22 @@ export function SubtitlePanel() {
     </form>
     <div className="compress-queue"><JobQueueHeading count={visibleJobs.length} hideCompleted={hideCompleted} onHideCompletedChange={setHideCompleted} />{jobsError && <p className="destructive" role="alert">{jobsError}</p>}
       <div className="compress-jobs" aria-label="Daftar subtitle">{visibleJobs.map(job => <article className="compress-job" key={job.id} data-subtitle-id={job.id} data-state={job.status}>
-        <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{subtitleJobStatus[job.status] ?? job.status}</Badge></div>
+        <JobCardHeading input={job.input} detail={`${job.language === 'auto' ? 'Auto' : job.language.toUpperCase()} → ${job.mode === 'original' ? 'Bahasa asli' : job.mode.toUpperCase()}`} icon={SubtitleIcon} status={job.status} statusLabel={subtitleJobStatus[job.status] ?? job.status} />
           <JobTiming job={job} />
         {job.status === 'uploading' && <div className="compress-progress"><progress max={job.size} value={job.uploaded} aria-label="Progres pengiriman media" /><span>{Math.min(100, job.uploaded / job.size * 100).toFixed(0)}%</span></div>}
         {job.status === 'processing' && <div className="compress-progress"><progress aria-label="Whisper sedang memproses" /></div>}
-        <p className="compress-hint">{job.language === 'auto' ? 'Auto' : job.language.toUpperCase()} → {job.mode === 'original' ? 'Bahasa asli' : job.mode.toUpperCase()}{job.status === 'uploading' ? ` · ${downloadBytes(job.uploaded)} / ${downloadBytes(job.size)}` : ''}</p>
+        {job.status === 'uploading' && <p className="compress-hint">{downloadBytes(job.uploaded)} / {downloadBytes(job.size)}</p>}
         {job.status === 'processing' && <p className="compress-hint">{job.mode === 'id' ? 'Transkripsi dan terjemahan' : 'Transkripsi'} · Persentase tidak tersedia dari Whisper.</p>}
         {job.error && <p role="alert" className="destructive">{job.error}</p>}
         {job.output && <p className="compress-output" title={job.output}>{deletedJobFiles.has(job.id) ? 'File hasil sudah dihapus.' : job.output}</p>}
         <div className="compress-job-actions">
+          {job.status === 'error' && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void submit(job)}>Coba lagi</Button>}
           {job.status === 'queued' && <ConfirmAction title="Batalkan subtitle?" description={`${job.input} akan dikeluarkan dari antrean.`} confirmLabel="Batalkan job" onConfirm={() => taskAction(job.id, 'cancel')}><Button variant="outline" size="sm" disabled={busy}>Batalkan</Button></ConfirmAction>}
           {job.output && !deletedJobFiles.has(job.id) && <>
             <Button variant="outline" size="sm" onClick={() => setPreview({ path: job.output!, size: job.outputSize ?? 0 })}>Lihat hasil</Button>
             <Button variant="outline" size="sm" asChild><a href={`/api/files/download?${new URLSearchParams({ path: job.output })}`}>Download SRT</a></Button>
           </>}
-          <JobMoreMenu engine="subtitle" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={!active(job)} busy={busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
+          <JobCardActions engine="subtitle" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={!active(job)} busy={busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
         </div>
       </article>)}{!visibleJobs.length && jobs.length > 0 && !jobsError && <p className="compress-hint" role="status">Semua job selesai disembunyikan.</p>}{!jobs.length && !jobsError && <JobEmptyState loading={!jobsLoaded} icon={SubtitleIcon} title="Belum ada subtitle" description="Pilih video atau audio, atur bahasa, lalu buat subtitle. Hasil SRT akan muncul di sini." pickerId="subtitle-file" label="Pilih video / audio" disabled={busy} />}</div>
     </div>

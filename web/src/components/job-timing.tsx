@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 export type JobTimes = {
   startedAt?: number
   finishedAt?: number
@@ -14,10 +16,11 @@ function duration(ms: number) {
   return [hours ? `${hours} jam` : '', minutes ? `${minutes} mnt` : '', `${seconds % 60} dtk`].filter(Boolean).join(' ')
 }
 
-export function JobTiming({ job }: { job: JobTimes }) {
+export function JobTiming({ job, sizeSummary }: { job: JobTimes; sizeSummary?: ReactNode }) {
   return <dl className="job-timing">
     <div><dt>Mulai</dt><dd>{job.startedAt == null ? '—' : <time dateTime={new Date(job.startedAt).toISOString()}>{dateTime.format(job.startedAt)}</time>}</dd></div>
     <div><dt>Selesai</dt><dd>{job.finishedAt == null ? '—' : <time dateTime={new Date(job.finishedAt).toISOString()}>{dateTime.format(job.finishedAt)}</time>}</dd></div>
     <div><dt>Durasi</dt><dd>{job.durationMs == null ? '—' : duration(job.durationMs)}</dd></div>
+    {sizeSummary && <div className="job-timing-size"><dt className="sr-only">Ukuran file</dt><dd>{sizeSummary}</dd></div>}
   </dl>
 }

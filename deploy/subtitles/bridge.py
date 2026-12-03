@@ -53,21 +53,29 @@ def translate(client, segments):
             error = response.json().get("error", {})
             overflow = (error.get("type") == "exceed_context_size_error"
                         or error.get("message") == "Context size has been exceeded.")
-        choices = response.json()["choices"] if response.is_success else []
-        if overflow or (choices and choices[0]["finish_reason"] == "length"):
-            if end - start > 1:
-                middle = (start + end) // 2
-                return translate_batch(start, middle) + translate_batch(middle, end)
-            if context:
-                return translate_batch(start, end, with_context=False)
-        response.raise_for_status()
-        if not choices or choices[0]["finish_reason"] != "stop":
+        if not overflow:
+            response.raise_for_status()
+        choices = [] if overflow else response.json()["choices"]
+        finish = choices[0]["finish_reason"] if choices else None
+        if finish == "stop":
+            try:
+                translated = json.loads(choices[0]["message"]["content"])["translations"]
+            except (KeyError, ValueError, TypeError):
+                translated = None
+            if (isinstance(translated, list) and len(translated) == len(batch)
+                    and all(isinstance(line, str) and line.strip() for line in translated)):
+                return [" ".join(line.split()) for line in translated]
+        elif not overflow and finish != "length":
             raise ValueError("Translation model did not finish translating the batch")
-        translated = json.loads(choices[0]["message"]["content"])["translations"]
-        if (not isinstance(translated, list) or len(translated) != len(batch)
-                or any(not isinstance(line, str) or not line.strip() for line in translated)):
-            raise ValueError("Translation model returned missing or invalid subtitle lines")
-        return [" ".join(line.split()) for line in translated]
+        if len(batch) > 1:
+            middle = (start + end) // 2
+            return translate_batch(start, middle) + translate_batch(middle, end)
+        if context:
+            return translate_batch(start, end, with_context=False)
+        response.raise_for_status()
+        if finish == "stop":
+            raise ValueError(f"Translation model returned missing or invalid subtitle line {start + 1}")
+        raise ValueError(f"Translation model did not finish translating subtitle line {start + 1}")
 
     texts = []
     for start in range(0, len(segments), 20):
@@ -121,16 +129,26 @@ if __name__ == "__main__":
             return httpx.Response(200, json={"choices": [{"finish_reason": "length"}]})
         if dialogue["lines"] == ["single"] and dialogue["context"]:
             return httpx.Response(400, json={"error": {"type": "exceed_context_size_error"}})
+        content = json.dumps({"translations": dialogue["lines"]})
+        if dialogue["lines"] == ["missing", "line"]:
+            content = json.dumps({"translations": ["missing"]})
+        if dialogue["lines"] == ["blank", "line"] or (dialogue["lines"] == ["blank"] and dialogue["context"]):
+            content = json.dumps({"translations": [" "] * len(dialogue["lines"])})
+        if dialogue["lines"] == ["invalid", "json"]:
+            content = "{"
         return httpx.Response(200, json={"choices": [{
             "finish_reason": "stop",
-            "message": {"content": json.dumps({"translations": dialogue["lines"]})},
+            "message": {"content": content},
         }]})
 
     with httpx.Client(transport=httpx.MockTransport(fake_translate)) as client:
         assert translate(client, [{"text": str(i)} for i in range(21)]) == [str(i) for i in range(21)]
         assert requests[1] == {"context": ["18", "19"], "lines": ["20"]}
-        for lines in (["long", "batch"], ["shortened", "result"]):
+        for lines in (["long", "batch"], ["shortened", "result"], ["missing", "line"], ["invalid", "json"]):
             assert translate(client, [{"text": line} for line in lines]) == lines
+        lines = [str(i) for i in range(20)] + ["blank", "line"]
+        assert translate(client, [{"text": line} for line in lines]) == lines
+        assert requests[-2] == {"context": [], "lines": ["blank"]}
         lines = [str(i) for i in range(20)] + ["single"]
         assert translate(client, [{"text": line} for line in lines]) == lines
         assert requests[-1] == {"context": [], "lines": ["single"]}

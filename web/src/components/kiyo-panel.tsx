@@ -1,8 +1,8 @@
 import { useStoredPreference } from '@/lib/use-stored-preference'
 import { useOutputConflict } from '@/components/use-output-conflict'
-import { JobMoreMenu } from '@/components/job-more-menu'
+import { JobCardActions } from '@/components/job-card-actions'
 import { UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
-import { Badge } from '@/components/ui/badge'
+import { JobCardHeading } from '@/components/job-card-heading'
 import { JobEmptyState } from '@/components/job-empty-state'
 import { JobQueueHeading, useHideCompleted } from '@/components/job-queue-heading'
 import { lazy, Suspense, useEffect, useState } from 'react'
@@ -23,7 +23,6 @@ import type { JobTimes } from '@/components/job-timing'
 type Job = JobTimes & { sample?: { start: number; duration: number }; id: string; input: string; model: string; modelLabel?: string; sensitivity: string; max1080: boolean; skipCheck?: boolean; fidelity?: number; status: string; output: string; error: string; log: string }
 const photoURL = (path: string) => `/api/files/stream?${new URLSearchParams({ path })}`
 const formatFidelity = (value: number) => value.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const parent = (path: string) => path.split('/').slice(0, -1).join('/')
 const initialVideo = () => new URLSearchParams(location.search).get('video') ?? ''
 const status: Record<string, string> = { queued: 'Persiapan', running: 'Memproses', cancelling: 'Membatalkan…', cancelled: 'Dibatalkan', error: 'Gagal', done: 'Selesai', skipped: 'Dilewati' }
 const active = (job: Job) => ['queued', 'running', 'cancelling'].includes(job.status)
@@ -65,15 +64,15 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [api])
-  async function submit(sample = false, from?: Job) {
+  async function submit(start?: number, from?: Job) {
     setBusy(true); setError('')
     try {
       const settings = restore
-        ? { model: 'codeformer', fidelity }
+        ? { model: 'codeformer', fidelity: from?.fidelity ?? fidelity }
         : { model: from?.model ?? model, sensitivity: from?.sensitivity ?? sensitivity, skipCheck: from ? from.skipCheck ?? false : skipCheck, max1080: from?.max1080 ?? max1080 }
       const job = await outputConflict.submit<Job>(api, {
         path: from?.input ?? (restore ? photo : video), ...settings,
-        ...(sample ? { sampleStart } : {}),
+        sampleStart: start,
       })
       if (!job) return
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
@@ -117,7 +116,7 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
       <label className="kiyo-limit"><input type="checkbox" checked={skipCheck} disabled={busy} onChange={event => setSkipCheck(event.target.checked)} /> Lewati pemeriksaan awal</label>
       {model === 'kiyo-ltx-v1' && <p className="compress-hint">LTX lebih lambat pada GPU 12 GB. Persiapan pertama bisa lama.</p>}
       </>}
-      {!restore && <div className="compress-sample-controls"><label htmlFor="kiyo-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="kiyo-sample-start" type="number" min={0} step={1} value={sampleStart} disabled={busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={disabled || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(true)}>{queueEnabled ? 'Antrekan sample 1 menit' : 'Sample 1 menit'}</Button></div></div>}
+      {!restore && <div className="compress-sample-controls"><label htmlFor="kiyo-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="kiyo-sample-start" type="number" min={0} step={1} value={sampleStart} disabled={busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={disabled || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(sampleStart)}>{queueEnabled ? 'Antrekan sample 1 menit' : 'Sample 1 menit'}</Button></div></div>}
       <div className="grid">
         <Button type="submit" disabled={disabled}>{busy ? 'Mengirim…' : restore ? 'Antrekan foto' : queueEnabled ? 'Antrekan video' : workerBusy ? 'Sedang memproses…' : 'Jalankan'}</Button>
       </div>
@@ -130,9 +129,8 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
         const percent = progress?.percent
         const waiting = job.status === 'queued' && queueEnabled
         return <article className="compress-job" data-kiyo-id={job.id} key={job.id} data-state={job.status}>
-        <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{job.sample ? 'Sample · ' : ''}{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{waiting ? (restore ? 'Menunggu GPU' : 'Menunggu giliran') : status[job.status] ?? job.status}</Badge></div>
+        <JobCardHeading input={job.input} detail={summary(job)} icon={restore ? UserCircleIcon : Video01Icon} status={job.status} statusLabel={waiting ? (restore ? 'Menunggu GPU' : 'Menunggu giliran') : status[job.status] ?? job.status} />
           <JobTiming job={job} />
-        <p className="compress-hint">{summary(job)}</p>
         {job.sample && <p className="compress-hint">Sample maks. {job.sample.duration} dtk · Mulai {job.sample.start} dtk</p>}
         {active(job) && !waiting && <div className="kiyo-progress" data-progress-stage={progress?.stage}>
           <div className="compress-job-heading"><span>{restore ? 'Total' : 'Total (CLI)'} · {progress?.label ?? 'Menunggu laporan progres'}</span><span>{percent === undefined ? '—' : `${percent.toFixed(1)}%`}</span></div>
@@ -143,14 +141,15 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
         {active(job) && job.log && <details><summary>Log</summary><pre>{job.log}</pre></details>}
         {job.output && <p className="compress-output" title={job.output}>{deletedJobFiles.has(job.id) ? 'File hasil sudah dihapus.' : job.output}</p>}
         <div className="compress-job-actions">
+          {job.status === 'error' && <Button type="button" variant="outline" size="sm" disabled={busy || workerBusy || !!jobsError || workerOnline === false || job.model === 'keep'} title={job.model === 'keep' ? 'Model KEEP arsip sudah tidak tersedia.' : undefined} onClick={() => void submit(job.sample?.start, job)}>Coba lagi</Button>}
           {active(job) && <ConfirmAction title={`Batalkan job ${title}?`} description={waiting ? `${job.input} akan dikeluarkan dari antrean.` : `Job ${job.input} akan dihentikan. Progres job ini tidak bisa dilanjutkan dari titik yang sama.`} confirmLabel="Cancel job" onConfirm={() => taskAction(job.id, 'cancel')}><Button variant="outline" size="sm" disabled={busy || job.status === 'cancelling'}>Cancel</Button></ConfirmAction>}
           {job.status === 'done' && !deletedJobFiles.has(job.id) && <>
             <Button variant="outline" size="sm" onClick={() => setPreview(job.output)}>Lihat hasil</Button>
             <Button variant="outline" size="sm" onClick={() => setComparison(job)}>Bandingkan</Button>
-            {!restore && job.sample && <Button size="sm" disabled={busy || workerBusy || !!jobsError || workerOnline === false} onClick={() => void submit(false, job)}>{queueEnabled ? 'Antrekan video penuh' : 'Jalankan penuh'}</Button>}
+            {!restore && job.sample && <Button size="sm" disabled={busy || workerBusy || !!jobsError || workerOnline === false} onClick={() => void submit(undefined, job)}>{queueEnabled ? 'Antrekan video penuh' : 'Jalankan penuh'}</Button>}
             <Button variant="outline" size="sm" asChild><a href={`/api/files/download?${new URLSearchParams({ path: job.output })}`}>Download</a></Button>
           </>}
-          <JobMoreMenu engine={restore ? 'keep' : 'kiyo'} id={job.id} output={job.output} hasLog={!active(job) && !!job.log} canRemove={!active(job)} busy={busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
+          <JobCardActions engine={restore ? 'keep' : 'kiyo'} id={job.id} output={job.output} hasLog={!active(job) && !!job.log} canRemove={!active(job)} busy={busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
         </div>
       </article>
       })}{!visibleJobs.length && jobs.length > 0 && !jobsError && <p className="compress-hint" role="status">Semua job selesai disembunyikan.</p>}{!jobs.length && !jobsError && <JobEmptyState loading={!jobsLoaded} icon={restore ? UserCircleIcon : Video01Icon} title={`Belum ada proses ${title}`} description={restore ? 'Pilih foto JPG, PNG, atau WebP untuk memulai restorasi.' : 'Pilih video dan model di sebelah kiri, lalu jalankan. Progres dan hasil video akan muncul di sini.'} pickerId="kiyo-file" label={restore ? 'Pilih foto' : 'Pilih video'} disabled={busy} />}</div>

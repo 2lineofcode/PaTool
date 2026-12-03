@@ -1,8 +1,8 @@
 import { useStoredPreference } from '@/lib/use-stored-preference'
 import { useOutputConflict } from '@/components/use-output-conflict'
-import { JobMoreMenu } from '@/components/job-more-menu'
+import { JobCardActions } from '@/components/job-card-actions'
 import { Layers01Icon } from '@hugeicons/core-free-icons'
-import { Badge } from '@/components/ui/badge'
+import { JobCardHeading } from '@/components/job-card-heading'
 import { JobEmptyState } from '@/components/job-empty-state'
 import { JobQueueHeading, useHideCompleted } from '@/components/job-queue-heading'
 import { lazy, Suspense, useEffect, useState } from 'react'
@@ -22,7 +22,6 @@ import type { JobTimes } from '@/components/job-timing'
 
 type Job = JobTimes & { sample?: { start: number; duration: number; sourceDuration: number }; id: string; input: string; output: string; status: string; progress: number; error?: string; hasLog?: boolean; inputSize?: number; outputSize?: number; options?: CompressionOptions }
 const initialVideo = () => new URLSearchParams(location.search).get('video') ?? ''
-const parent = (path: string) => path.split('/').slice(0, -1).join('/')
 async function responseJSON<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error((await response.text()).trim() || `Permintaan gagal (${response.status}).`)
   return response.json()
@@ -81,10 +80,10 @@ export function CompressPanel() {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [])
   function change<K extends keyof CompressionOptions>(key: K, value: CompressionOptions[K]) { setDraft(current => ({ ...current, [key]: value })) }
-  async function submit(sample = false, from?: Job) {
+  async function submit(start?: number, from?: Job) {
     setBusy('create'); setError(''); setNotice('')
     try {
-      const job = await outputConflict.submit<Job>('/api/compress', { path: from?.input ?? video, ...(from?.options ?? options), ...(sample ? { sampleStart } : {}) })
+      const job = await outputConflict.submit<Job>('/api/compress', { path: from?.input ?? video, ...(from?.options ?? options), sampleStart: start })
       if (!job) return
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)])
     } catch (e) { setError(e instanceof Error ? e.message : 'Compress gagal dimulai.') }
@@ -133,7 +132,7 @@ export function CompressPanel() {
       <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => { setDraft({ ...options }); setPresetName(''); setSettingsOpen(true) }}>Atur preset</Button>
       {presetError && !settingsOpen && <p role="alert" className="destructive">{presetError}</p>}
       <p className="compress-hint">{options.engine === 'cpu' ? 'CPU' : 'GPU'} · {options.codec === 'hevc' ? 'H.265' : options.codec.toUpperCase()} · {(options.container ?? 'mp4').toUpperCase()} · {options.resolution === 'original' ? 'Resolusi asli' : `≤${options.resolution}p`} · {options.targetSizeMB ? `Target ${options.targetSizeMB} MB` : options.mode === 'bitrate' ? `≈ ${downloadBytes(compressionBytesPerHour(options))}/jam` : `${options.engine === 'cpu' ? 'CRF' : 'CQ'} ${options.quality}`}</p>
-      <div className="compress-sample-controls"><label htmlFor="compress-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="compress-sample-start" type="number" min={0} step={1} required value={sampleStart} disabled={!!busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={!video || !!busy || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(true)}>Antrekan sample 1 menit</Button></div></div>
+      <div className="compress-sample-controls"><label htmlFor="compress-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="compress-sample-start" type="number" min={0} step={1} required value={sampleStart} disabled={!!busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={!video || !!busy || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(sampleStart)}>Antrekan sample 1 menit</Button></div></div>
       <Button type="submit" disabled={!video || !!busy}>{busy === 'create' ? 'Mengirim…' : 'Antrekan compress'}</Button>
       {error && <p role="alert" className="destructive">{error}</p>}{notice && <p role="status" className="compress-hint">{notice}</p>}
     </form>
@@ -144,26 +143,36 @@ export function CompressPanel() {
         const mkv = /\.mkv$/i.test(job.output)
         const progress = success ? 100 : Math.max(0, Math.min(100, job.progress || 0))
         const saved = job.inputSize && job.outputSize !== undefined ? (1 - job.outputSize / job.inputSize) * 100 : undefined
+        const sizeSummary = !job.sample && job.inputSize !== undefined && <span className={saved !== undefined && saved < 0 ? 'text-destructive' : 'text-muted-foreground'}>
+          {downloadBytes(job.inputSize)}{job.outputSize !== undefined ? ` → ${downloadBytes(job.outputSize)}` : ''}
+          {saved !== undefined ? saved >= 0 ? ` · Hemat ${saved.toFixed(1)}%` : ` · Lebih besar ${(-saved).toFixed(1)}%` : ''}
+        </span>
+        const settings = job.options
+        const detail = settings && [
+          settings.engine === 'cpu' ? 'CPU' : 'GPU',
+          settings.codec.toUpperCase(),
+          settings.targetSizeMB ? `Target ${settings.targetSizeMB} MB · ${settings.videoBitrate} kbps` : settings.mode === 'bitrate' ? `${settings.videoBitrate} kbps` : `${settings.engine === 'cpu' ? 'CRF' : 'CQ'} ${settings.quality}`,
+          settings.resolution === 'original' ? 'Resolusi asli' : `≤${settings.resolution}p`,
+        ].join(' · ')
         return <article className="compress-job" key={job.id} data-job-id={job.id} data-state={job.status}>
-          <div className="compress-job-heading"><div className="job-file"><strong title={job.input}>{job.input.split('/').pop()}</strong><span className="job-source" title={job.input}>{job.sample ? 'Sample 1 menit · ' : ''}{parent(job.input) || 'Downloads'}</span></div><Badge variant="outline" className="job-status" data-state={job.status}>{compressStatus[job.status] ?? job.status}</Badge></div>
-          <JobTiming job={job} />
+          <JobCardHeading input={job.input} detail={detail} icon={Layers01Icon} status={job.status} statusLabel={compressStatus[job.status] ?? job.status} />
+          <JobTiming job={job} sizeSummary={sizeSummary} />
           {!done && job.status !== 'QUEUED' && <div className="compress-progress"><progress max={100} value={progress} aria-label={`Progres ${job.input}`} /><span>{progress.toFixed(0)}%</span></div>}
-          {!job.sample && job.inputSize !== undefined && <p className={saved !== undefined && saved < 0 ? 'destructive compress-hint' : 'compress-hint'}>{downloadBytes(job.inputSize)}{job.outputSize !== undefined ? ` → ${downloadBytes(job.outputSize)}` : ''}{saved !== undefined ? saved >= 0 ? ` · Hemat ${saved.toFixed(1)}%` : ` · Lebih besar ${(-saved).toFixed(1)}%` : ''}</p>}
-          {job.sample && <p className="compress-hint">Dari {job.sample.start} dtk · {job.sample.duration.toFixed(1)} dtk{job.outputSize !== undefined && <> · Sample {downloadBytes(job.outputSize)} · Estimasi penuh ≈ {downloadBytes(sampleFullSize(job.outputSize, job.sample.duration, job.sample.sourceDuration))}</>}</p>}
+          {job.sample && <p className="compress-hint">Sample dari {job.sample.start} dtk · {job.sample.duration.toFixed(1)} dtk{job.outputSize !== undefined && <> · {downloadBytes(job.outputSize)} · Estimasi penuh ≈ {downloadBytes(sampleFullSize(job.outputSize, job.sample.duration, job.sample.sourceDuration))}</>}</p>}
           {!job.sample && job.options?.targetSizeMB && job.outputSize !== undefined && job.outputSize > job.options.targetSizeMB * 1e6 ? <p className="destructive compress-hint">Hasil melewati target {job.options.targetSizeMB} MB. Turunkan target lalu coba lagi.</p> : null}
-          {job.options && <p className="compress-hint">{job.options.engine === 'cpu' ? 'CPU' : 'GPU'} · {job.options.codec.toUpperCase()} · {job.options.targetSizeMB ? `Target ${job.options.targetSizeMB} MB · ${job.options.videoBitrate} kbps` : job.options.mode === 'bitrate' ? `${job.options.videoBitrate} kbps` : `${job.options.engine === 'cpu' ? 'CRF' : 'CQ'} ${job.options.quality}`} · {job.options.resolution === 'original' ? 'Resolusi asli' : `≤${job.options.resolution}p`}</p>}
           <p className="compress-output" title={job.output}>{deletedJobFiles.has(job.id) ? 'File hasil sudah dihapus.' : job.output}</p>{job.error && <details><summary>Detail error</summary><pre>{job.error}</pre></details>}
             <div className="compress-job-actions">
+            {job.status === 'DONE_ERROR' && <Button type="button" variant="outline" size="sm" disabled={!!busy || !job.options} title={job.options ? undefined : 'Pengaturan compress job ini tidak tersimpan.'} onClick={() => void submit(job.sample?.start, job)}>Coba lagi</Button>}
             {!done && <ConfirmAction title="Batalkan compress?" description={`Proses compress ${job.input} akan dihentikan. File sumber tetap disimpan.`} confirmLabel="Cancel" onConfirm={() => taskAction(job.id, 'cancel')}><Button variant="outline" size="sm" disabled={!!busy}>Cancel</Button></ConfirmAction>}
             {success && !deletedJobFiles.has(job.id) && <>
               {!mkv && <>
                 <Button variant="outline" size="sm" onClick={() => setPreview(job.output)}>Lihat hasil</Button>
                 <Button variant="outline" size="sm" onClick={() => setComparison(job)}>Bandingkan</Button>
               </>}
-              {job.sample && job.options && <Button size="sm" disabled={!!busy} onClick={() => void submit(false, job)}>Antrekan video penuh</Button>}
+              {job.sample && job.options && <Button size="sm" disabled={!!busy} onClick={() => void submit(undefined, job)}>Antrekan video penuh</Button>}
               <Button variant="outline" size="sm" asChild><a href={`/api/files/download?${new URLSearchParams({ path: job.output })}`}>Download</a></Button>
             </>}
-          <JobMoreMenu engine="compress" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={done} busy={!!busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
+          <JobCardActions engine="compress" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={done} busy={!!busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
           </div>
         </article>
       })}{!visibleJobs.length && jobs.length > 0 && !jobsError && <p className="compress-hint" role="status">Semua job selesai disembunyikan.</p>}{!jobs.length && !jobsError && <JobEmptyState loading={!jobsLoaded} icon={Layers01Icon} title="Belum ada video yang diproses" description="Pilih video dan preset di sebelah kiri. Coba sample 1 menit untuk membandingkan kualitas sebelum compress penuh." pickerId="compress-video" label="Pilih video" disabled={!!busy} />}</div>

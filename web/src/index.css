@@ -353,7 +353,6 @@ select option, select optgroup { background: var(--popover); color: var(--popove
 .compress-progress > span { font-size: 12px; color: var(--muted-foreground); width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
 .compress-output { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .compress-job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
-.job-more { margin-left: auto; }
 .compress-job details { margin-top: 12px; font-size: 12px; }
 .compress-job pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; color: var(--muted-foreground); }
 
@@ -461,10 +460,12 @@ select option, select optgroup { background: var(--popover); color: var(--popove
 .job-timing > div { display: flex; align-items: baseline; gap: 6px; }
 .job-timing dt { color: var(--muted-foreground); }
 .job-timing dd { margin: 0; }
+.job-timing-size { margin-inline-start: auto; text-align: end; }
 .job-log { max-height: calc(100svh - 185px); overflow: auto; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); font: 12px/1.6 var(--font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .job-file { min-width: 0; }
-.job-source { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted-foreground); }
+.job-detail { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.job-detail svg { flex: none; margin-top: 1px; }
 .job-status { gap: 6px; height: 24px; border-radius: 6px; font-size: 11px; font-weight: 500; }
 .job-status::before { content: ''; width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
 .job-status:is([data-state="done"], [data-state="DONE_SUCCESSFUL"]) { background: var(--positive-soft); color: var(--positive); border-color: transparent; }
