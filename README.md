@@ -36,6 +36,16 @@ Ikon terminal di sebelah tombol Keluar membuka panel SSH ke host. Masuk ke dashb
 
 Terminal aktif setelah empat variabel `PATOOL_TERMINAL_*` diisi di `.env`. Gunakan akun SSH non-root yang sudah ada, alamat SSH yang bisa dijangkau container Patool, dan public host key dari server SSH (misalnya isi `/etc/ssh/ssh_host_ed25519_key.pub`). Kata sandi SSH dimasukkan saat membuka sesi. Buka dashboard langsung lewat Tailscale agar koneksi browser terenkripsi oleh tunnel dan IP klien bisa diperiksa oleh Patool.
 
+Jika dashboard diakses lewat container Tailscale terpisah, masukkan IPv4 Tailscale node itu ke `PATOOL_TERMINAL_TAILSCALE_IP`. Pisahkan beberapa alamat dengan koma. Set `PATOOL_TERMINAL_PROXY_IP=172.30.81.3` di `.env`, lalu jalankan perintah berikut. Ganti `tailscale-node` dengan nama container Tailscale yang sudah login, dan jalankan kembali `docker network connect` jika container tersebut dibuat ulang.
+
+```sh
+make up SERVICE=patool
+docker network connect --ip 172.30.81.3 patool_terminal tailscale-node
+docker exec tailscale-node tailscale serve --bg --tcp=80 --proxy-protocol=2 tcp://patool:8080
+```
+
+Jika subnet bawaan bentrok, set `PATOOL_TERMINAL_PROXY_SUBNET` ke subnet kosong dan sesuaikan IP proxy di `.env` serta perintah `docker network connect`. Biarkan jaringan `patool_terminal` khusus untuk Patool dan container Tailscale yang dipercaya.
+
 ## Jalankan stack
 
 Prasyarat: Docker Engine, Docker Compose dengan dukungan `gpus`, NVIDIA driver dan NVIDIA Container Toolkit, serta Make. Port dashboard (`PATOOL_PORT`, default 8080) dan port 9000 serta 9001 harus tersedia. Semua listener publik di-bind ke `0.0.0.0`.
@@ -52,7 +62,7 @@ make up
 
 ```text
 deploy/
-  compose.yaml                  # seluruh stack, satu network internal
+  compose.yaml                  # seluruh stack dan network internal
   patool/Dockerfile             # build Vite + Go
   subtitles/Dockerfile          # FastAPI bridge JP → EN → ID
   subtitles/bridge.py

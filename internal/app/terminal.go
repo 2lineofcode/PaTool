@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,17 +19,21 @@ import (
 var tailscaleIPv4 = netip.MustParsePrefix("100.64.0.0/10")
 
 type hostTerminal struct {
-	tailscaleIP netip.Addr
-	address     string
-	username    string
-	hostKey     ssh.PublicKey
-	active      atomic.Bool
+	tailscaleIPs []netip.Addr
+	address      string
+	username     string
+	hostKey      ssh.PublicKey
+	active       atomic.Bool
 }
 
 func loadHostTerminal() *hostTerminal {
-	ip, err := netip.ParseAddr(os.Getenv("PATOOL_TERMINAL_TAILSCALE_IP"))
-	if err != nil || !tailscaleIPv4.Contains(ip) {
-		return nil
+	var ips []netip.Addr
+	for value := range strings.SplitSeq(os.Getenv("PATOOL_TERMINAL_TAILSCALE_IP"), ",") {
+		ip, err := netip.ParseAddr(strings.TrimSpace(value))
+		if err != nil || !tailscaleIPv4.Contains(ip) {
+			return nil
+		}
+		ips = append(ips, ip)
 	}
 	address := os.Getenv("PATOOL_TERMINAL_SSH_ADDRESS")
 	if host, port, err := net.SplitHostPort(address); err != nil || host == "" || port == "" {
@@ -42,7 +47,7 @@ func loadHostTerminal() *hostTerminal {
 	if err != nil {
 		return nil
 	}
-	return &hostTerminal{tailscaleIP: ip, address: address, username: username, hostKey: key}
+	return &hostTerminal{tailscaleIPs: ips, address: address, username: username, hostKey: key}
 }
 
 func (t *hostTerminal) allows(r *http.Request) bool {
@@ -57,7 +62,8 @@ func (t *hostTerminal) allows(r *http.Request) bool {
 	if err != nil {
 		host = r.Host
 	}
-	return host == t.tailscaleIP.String()
+	ip, err := netip.ParseAddr(host)
+	return err == nil && slices.Contains(t.tailscaleIPs, ip)
 }
 
 type terminalMessage struct {

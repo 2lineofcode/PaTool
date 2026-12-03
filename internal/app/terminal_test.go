@@ -19,13 +19,16 @@ import (
 )
 
 func TestHostTerminalAccess(t *testing.T) {
-	terminal := &hostTerminal{tailscaleIP: netip.MustParseAddr("100.100.20.30")}
+	terminal := &hostTerminal{tailscaleIPs: []netip.Addr{
+		netip.MustParseAddr("100.100.20.30"), netip.MustParseAddr("100.100.20.31"),
+	}}
 	for _, tc := range []struct {
 		peer string
 		host string
 		want bool
 	}{
 		{"100.101.20.40:50000", "100.100.20.30:8081", true},
+		{"100.101.20.40:50000", "100.100.20.31", true},
 		{"[::ffff:100.101.20.40]:50000", "100.100.20.30:8081", true},
 		{"192.168.50.1:50000", "100.100.20.30:8081", false},
 		{"100.101.20.40:50000", "192.168.50.20:8081", false},
@@ -109,10 +112,10 @@ func TestHostTerminalSSHSession(t *testing.T) {
 	}()
 
 	terminal := &hostTerminal{
-		tailscaleIP: netip.MustParseAddr("100.100.20.30"),
-		address:     listener.Addr().String(),
-		username:    "operator",
-		hostKey:     signer.PublicKey(),
+		tailscaleIPs: []netip.Addr{netip.MustParseAddr("100.100.20.30")},
+		address:      listener.Addr().String(),
+		username:     "operator",
+		hostKey:      signer.PublicKey(),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "100.101.20.40:12345"

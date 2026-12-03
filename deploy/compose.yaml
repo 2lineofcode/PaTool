@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     gpus: all
-    networks: [default, translation]
+    networks: [default, translation, terminal]
     environment:
       NVIDIA_DRIVER_CAPABILITIES: utility
       PATOOL_PORT: ${PATOOL_PORT:-}
@@ -19,6 +19,7 @@ services:
       KIYO_DATA_DIR: ${KIYO_DATA_DIR:-}
       KIYO_WEIGHTS_DIR: ${KIYO_WEIGHTS_DIR:-}
       PATOOL_TERMINAL_TAILSCALE_IP: ${PATOOL_TERMINAL_TAILSCALE_IP:-}
+      PATOOL_TERMINAL_PROXY_IP: ${PATOOL_TERMINAL_PROXY_IP:-}
       PATOOL_TERMINAL_SSH_ADDRESS: ${PATOOL_TERMINAL_SSH_ADDRESS:-}
       PATOOL_TERMINAL_SSH_USER: ${PATOOL_TERMINAL_SSH_USER:-}
       PATOOL_TERMINAL_SSH_HOST_KEY: ${PATOOL_TERMINAL_SSH_HOST_KEY:-}
@@ -204,6 +205,11 @@ services:
 networks:
   translation:
     internal: true
+  terminal:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PATOOL_TERMINAL_PROXY_SUBNET:-172.30.81.0/29}
 
 volumes:
   browser-config:
