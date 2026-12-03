@@ -47,9 +47,14 @@ func TestStatusCacheAndPrivateTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(200) }))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path == "/version" {
+			w.Write([]byte(`{"info":{"version":"1.2.3"}}`))
+		}
+	}))
 	defer upstream.Close()
-	handler := statusHandler([]service{{ID: "test", Name: "Test", target: upstream.URL}}, directory)
+	handler := statusHandler([]service{{ID: "test", Name: "Test", target: upstream.URL, versionURL: upstream.URL + "/version"}}, directory)
 	for range 2 {
 		response := httptest.NewRecorder()
 		handler(response, httptest.NewRequest("GET", "/api/services", nil))
@@ -60,6 +65,9 @@ func TestStatusCacheAndPrivateTargets(t *testing.T) {
 		if len(result.Services) != 1 || !result.Services[0].Online {
 			t.Fatal("missing online service")
 		}
+		if result.Services[0].Version != "1.2.3" {
+			t.Fatalf("missing version: %s", response.Body.String())
+		}
 		if strings.Contains(response.Body.String(), upstream.URL) {
 			t.Fatal("private target leaked")
 		}
@@ -67,7 +75,7 @@ func TestStatusCacheAndPrivateTargets(t *testing.T) {
 			t.Fatalf("expected 8 bytes: %s", response.Body.String())
 		}
 	}
-	if calls != 1 {
+	if calls != 2 {
 		t.Fatalf("cache made %d upstream calls", calls)
 	}
 }

@@ -1,4 +1,4 @@
-FROM ghcr.io/treehog2/kukkiri@sha256:641ea90c0914559008977c201bf04c57a69f650d2a1827b38f99bb4961aa2d52 AS runtime
+FROM ghcr.io/treehog2/kukkiri:0.14.2@sha256:addfc438b3720faa59f55c085efe30d346123e7aa88be4b3ef62143aebf68260 AS runtime
 ARG PATOOL_UID=1000
 ARG PATOOL_GID=1000
 RUN (getent group "$PATOOL_GID" >/dev/null || groupadd -g "$PATOOL_GID" patool-runtime) \

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -22,14 +23,16 @@ type service struct {
 	Internal    bool   `json:"internal"`
 	Online      bool   `json:"online"`
 	Latency     int64  `json:"latencyMs"`
+	Version     string `json:"version,omitempty"`
 	target      string
+	versionURL  string
 }
 
 var services = []service{
-	{ID: "kiyo", Name: "Kiyo / LTX", Description: "Kukkiri video worker.", Category: "Video", Internal: false, target: "http://kiyo-worker:9010/health"},
-	{ID: "ffmate", Name: "FFmate", Description: "Compress video dengan NVIDIA NVENC.", Category: "Video", target: "http://ffmate:3000/health"},
-	{ID: "browser", Name: "Chromium", Description: "Browser remote dengan extension.", Category: "Download", target: "http://browser:5800/"},
-	{ID: "whisper", Name: "Whisper ASR", Description: "Ubah audio dan video menjadi teks atau subtitle.", Category: "Audio", Port: 9000, Path: "/docs", target: "http://whisper:9000/docs"},
+	{ID: "kiyo", Name: "Kiyo / LTX", Description: "Kukkiri video worker.", Category: "Video", target: "http://kiyo-worker:9010/health", versionURL: "http://kiyo-worker:9010/health"},
+	{ID: "ffmate", Name: "FFmate", Description: "Compress video dengan NVIDIA NVENC.", Category: "Video", target: "http://ffmate:3000/health", versionURL: "http://ffmate:3000/swagger/doc.json"},
+	{ID: "browser", Name: "Chromium", Description: "Browser remote dengan extension.", Category: "Download", target: "http://browser:5800/", versionURL: "http://browser:5800/patool-version.json"},
+	{ID: "whisper", Name: "Whisper ASR", Description: "Ubah audio dan video menjadi teks atau subtitle.", Category: "Audio", Port: 9000, Path: "/docs", target: "http://whisper:9000/docs", versionURL: "http://whisper:9000/openapi.json"},
 	{ID: "subtitles", Name: "JP → ID", Description: "Audio Jepang menjadi subtitle bahasa Indonesia.", Category: "Subtitle", Port: 9001, Path: "/docs", target: "http://subtitles:9001/docs"},
 	{ID: "translate", Name: "Hy-MT2", Description: "Penerjemah lokal Inggris → Indonesia.", Category: "Internal", Internal: true, target: "http://translate:5000/health"},
 }
@@ -48,6 +51,34 @@ func probe(ctx context.Context, url string) (bool, int64) {
 	}
 	defer res.Body.Close()
 	return res.StatusCode >= 200 && res.StatusCode < 400 || res.StatusCode == 401 || res.StatusCode == 403, time.Since(start).Milliseconds()
+}
+
+func serviceVersion(ctx context.Context, url string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return ""
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return ""
+	}
+	var metadata struct {
+		Version string `json:"version"`
+		Info    struct {
+			Version string `json:"version"`
+		} `json:"info"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&metadata); err != nil {
+		return ""
+	}
+	if metadata.Version != "" {
+		return metadata.Version
+	}
+	return metadata.Info.Version
 }
 
 type snapshot struct {
@@ -106,7 +137,11 @@ func statusHandler(items []service, directory string) http.HandlerFunc {
 				wg.Add(1)
 				go func(i int) {
 					defer wg.Done()
-					results[i].Online, results[i].Latency = probe(r.Context(), results[i].target)
+					item := &results[i]
+					item.Online, item.Latency = probe(r.Context(), item.target)
+					if item.Online && item.versionURL != "" {
+						item.Version = serviceVersion(r.Context(), item.versionURL)
+					}
 				}(i)
 			}
 			wg.Wait()

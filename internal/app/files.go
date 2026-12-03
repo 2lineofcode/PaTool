@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -12,7 +13,41 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
+
+const textPreviewLimit = 256 << 10
+
+func serveTextPreview(w http.ResponseWriter, file io.Reader) {
+	data, err := io.ReadAll(io.LimitReader(file, textPreviewLimit+1))
+	if err != nil {
+		http.Error(w, "Preview unavailable", 500)
+		return
+	}
+	truncated := len(data) > textPreviewLimit
+	if truncated {
+		// Leave a partially read UTF-8 character out of the preview.
+		end := textPreviewLimit
+		for end > 0 && !utf8.RuneStart(data[end]) {
+			end--
+		}
+		data = data[:end]
+	}
+	text := string(data)
+	if !utf8.ValidString(text) || strings.ContainsFunc(text, func(r rune) bool {
+		return unicode.IsControl(r) && !strings.ContainsRune("\t\n\r\f\x1b", r)
+	}) {
+		http.Error(w, "No text preview", 415)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(struct {
+		Text      string `json:"text"`
+		Truncated bool   `json:"truncated"`
+	}{text, truncated})
+}
 
 type fileEntry struct {
 	Name      string    `json:"name"`
@@ -112,13 +147,25 @@ func filesHandler(directory string, mode string) http.HandlerFunc {
 				http.Error(w, "Not a regular file", 400)
 				return
 			}
+			if mode == "text" {
+				serveTextPreview(w, file)
+				return
+			}
 			disposition := "attachment"
 			if mode == "stream" {
-				types := map[string]string{".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg"}
+				types := map[string]string{
+					".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg",
+					".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
+					".avif": "image/avif", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff", ".heic": "image/heic",
+				}
 				contentType, ok := types[strings.ToLower(filepath.Ext(info.Name()))]
 				if !ok {
-					http.Error(w, "Unsupported video format", 415)
+					http.Error(w, "Unsupported preview format", 415)
 					return
+				}
+				if contentType == "image/svg+xml" {
+					// The stream URL can also be opened directly as a document.
+					w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
 				}
 				disposition = "inline"
 				w.Header().Set("Content-Type", contentType)

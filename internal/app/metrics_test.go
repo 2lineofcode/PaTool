@@ -1,9 +1,25 @@
 package app
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestMetricsKeepsFullGPUName(t *testing.T) {
+	const name = "NVIDIA GeForce RTX 4070 SUPER"
+	response := httptest.NewRecorder()
+	metricsHandler(name).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/metrics", nil))
+	var result hostMetrics
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusOK || result.GPUName != name {
+		t.Fatalf("metrics returned %d and GPU name %q, want 200 and %q", response.Code, result.GPUName, name)
+	}
+}
 
 func TestCPUUsage(t *testing.T) {
 	previous, err := parseCPU("cpu 100 0 20 800 80 0 0 0 30 0\ncpu0 1 2 3 4")

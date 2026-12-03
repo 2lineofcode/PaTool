@@ -1,4 +1,18 @@
 export type FileView = 'tree' | 'grid' | 'list' | 'columns'
+
+export function fileShortcut(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing'>) {
+  if (event.repeat || event.isComposing || event.ctrlKey || event.altKey || event.shiftKey) return
+  const key = event.key.toLowerCase()
+  if (event.metaKey) {
+    if (key === 'delete' || key === 'backspace') return 'delete'
+    if (key === 'c') return 'preview'
+    return
+  }
+  if (key === 'i') return 'info'
+  if (key === 'r') return 'rename'
+  if (key === 'd') return 'download'
+}
+
 export function parseFileView(value: string | null): FileView {
   return value === 'tree' || value === 'grid' || value === 'columns' ? value : 'list'
 }
@@ -20,16 +34,34 @@ export function pathsToMove(paths: string[], folder: string) {
 }
 
 export type FileFilter = 'all' | 'video' | 'audio' | 'subtitle' | 'image' | 'folder' | 'other'
-export function matchesFile(item: { name: string; directory: boolean }, search: string, filter: FileFilter) {
+type FileEntry = { name: string; directory: boolean }
+
+function mediaKind(extension: string) {
+  if (/^(mp4|mkv|mov|webm|m4v|avi|ts|mpg|mpeg|ogv)$/.test(extension)) return 'video'
+  if (/^(mp3|wav|flac|m4a|aac|ogg|opus|aiff)$/.test(extension)) return 'audio'
+  if (/^(srt|vtt|ass|ssa|sub)$/.test(extension)) return 'subtitle'
+  if (/^(jpg|jpeg|png|gif|webp|avif|svg|bmp|tif|tiff|heic)$/.test(extension)) return 'image'
+}
+
+export function fileKind(item: FileEntry) {
+  if (item.directory) return 'folder'
+  const extension = /\.([^.]+)$/.exec(item.name)?.[1].toLowerCase() ?? ''
+  const media = mediaKind(extension)
+  if (media) return media
+  if (extension === 'pdf') return 'pdf'
+  if (/^(doc|docx|odt|rtf|txt|md|log)$/.test(extension)) return 'document'
+  if (/^(csv|tsv|xls|xlsx|ods)$/.test(extension)) return 'spreadsheet'
+  if (/^(zip|rar|7z|tar|gz|bz2|xz|tgz|tbz2|zst)$/.test(extension)) return 'archive'
+  if (/^(js|jsx|mjs|tsx|html|css|json|xml|ya?ml|toml|sh|py|go|rs|java|sql)$/.test(extension)) return 'code'
+  return 'other'
+}
+
+export function matchesFile(item: FileEntry, search: string, filter: FileFilter) {
   if (!item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) return false
   if (filter === 'all') return true
   // Keep folders navigable while filtering file types.
   if (item.directory) return true
   if (filter === 'folder') return false
   const extension = item.name.split('.').pop()?.toLowerCase() ?? ''
-  const kind = /^(mp4|mkv|mov|webm|m4v|avi|ts|mpg|mpeg|ogv)$/.test(extension) ? 'video'
-    : /^(mp3|wav|flac|m4a|aac|ogg|opus|aiff)$/.test(extension) ? 'audio'
-    : /^(srt|vtt|ass|ssa|sub)$/.test(extension) ? 'subtitle'
-    : /^(jpg|jpeg|png|gif|webp|avif|svg|bmp|tif|tiff|heic)$/.test(extension) ? 'image' : 'other'
-  return kind === filter
+  return (mediaKind(extension) ?? 'other') === filter
 }

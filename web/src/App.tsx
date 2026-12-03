@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon } from '@hugeicons/core-free-icons'
@@ -20,14 +21,14 @@ import { parsePage } from '@/lib/navigation'
 
 const HostTerminal = lazy(() => import('@/components/host-terminal'))
 
-type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number }
+type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number; version?: string }
 type JobActivity = Record<string, { active: number; running: number }>
 type Snapshot = { services: Service[]; checkedAt: string; downloadsBytes: number | null }
 const settings = { id: 'settings', name: 'Settings', icon: Settings01Icon } as const
 const navigation = [
   { id: 'home', name: 'Home', icon: Home01Icon },
   { id: 'download', name: 'Browser', icon: ChromeIcon, service: 'browser', engine: 'Chromium', description: 'Jelajahi dan unduh media' },
-  { id: 'subtitle', name: 'Subtitle', icon: SubtitleIcon, service: 'whisper', engine: 'Whisper', description: 'Transkripsi dan terjemahan' },
+  { id: 'subtitle', name: 'Subtitle', icon: SubtitleIcon, service: 'whisper', engine: 'Whisper ASR', description: 'Transkripsi dan terjemahan' },
   { id: 'compress', name: 'Compress', icon: Layers01Icon, service: 'ffmate', engine: 'FFmate', description: 'Kompres video dan buat sampel' },
   { id: 'kiyo', name: 'Kiyo / LTX', icon: Video01Icon, service: 'kiyo', engine: 'Kukkiri', description: 'Restorasi video' },
   { id: 'files', name: 'Files', icon: FolderOpenIcon, engine: 'Patool', description: 'Kelola file di server' },
@@ -37,6 +38,19 @@ const navigation = [
 export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
  const [loggingOut, setLoggingOut] = useState(false)
   const [terminalOpen, setTerminalOpen] = useState(false)
+  const [terminalHost, setTerminalHost] = useState<HTMLDivElement | null>(null)
+  const attachTerminal = useCallback((slot: HTMLDivElement | null) => {
+    if (!slot) return
+    if (terminalHost) {
+      if (terminalHost.parentNode !== slot) slot.append(terminalHost)
+      return
+    }
+    // Keep the portal target alive when Radix unmounts the closed dialog.
+    const host = document.createElement('div')
+    host.className = 'contents'
+    slot.append(host)
+    setTerminalHost(host)
+  }, [terminalHost])
   const [hash, setHash] = useState(() => location.hash)
   const page = parsePage(hash)
   const [keepBrowserConnected, setKeepBrowserConnected] = useStoredPreference('patool-keep-browser-connected', false)
@@ -131,9 +145,13 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
                     <Dialog.Title className="font-semibold">Terminal server</Dialog.Title>
                     <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Tutup terminal"><HugeiconsIcon icon={Cancel01Icon} size={18} aria-hidden="true" /></Button></Dialog.Close>
                   </div>
-                  {terminalOpen && <Suspense fallback={<p role="status">Memuat terminal…</p>}><HostTerminal /></Suspense>}
+                  <div className="contents" ref={attachTerminal} />
                 </Dialog.Content>
               </Dialog.Portal>
+              {terminalHost && createPortal(
+                <Suspense fallback={<p role="status">Memuat terminal…</p>}><HostTerminal open={terminalOpen} /></Suspense>,
+                terminalHost,
+              )}
             </Dialog.Root>
             <Button variant="outline" size="icon-lg" aria-label="Keluar" title="Keluar" disabled={loggingOut} onClick={async () => {
               setLoggingOut(true)
@@ -158,14 +176,18 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
             </section>
             <section aria-labelledby="home-apps">
               <h2 id="home-apps" className="home-section-heading">Aplikasi</h2>
-              <div className="app-grid">{navigation.map(item => 'engine' in item && <a className="app-card" key={item.id} href={'#' + item.id}>
-                <div className="app-card-top">
-                  <span className="app-icon"><HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" /></span>
-                  {'service' in item ? status(item.service) : <Badge variant="outline" className="status" title="Total ukuran file di Downloads">{data?.downloadsBytes == null ? '—' : downloadBytes(data.downloadsBytes)}</Badge>}
-                </div>
-                <div><h3>{item.name}</h3><p>{item.description}</p></div>
-                <div className="app-card-footer"><span>{item.engine}</span><HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></div>
-              </a>)}</div>
+              <div className="app-grid">{navigation.map(item => {
+                if (!('engine' in item)) return null
+                const version = 'service' in item ? all.find(service => service.id === item.service)?.version : undefined
+                return <a className="app-card" key={item.id} href={'#' + item.id}>
+                  <div className="app-card-top">
+                    <span className="app-icon"><HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" /></span>
+                    {'service' in item ? status(item.service) : <Badge variant="outline" className="status" title="Total ukuran file di Downloads">{data?.downloadsBytes == null ? '—' : downloadBytes(data.downloadsBytes)}</Badge>}
+                  </div>
+                  <div><h3>{item.name}</h3><p>{item.description}</p></div>
+                  <div className="app-card-footer"><span>{item.engine}{version && ` · ${version}`}</span><HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></div>
+                </a>
+              })}</div>
             </section>
             <div className="home-details">
               <RecentJobs />

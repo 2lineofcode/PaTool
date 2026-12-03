@@ -14,6 +14,7 @@ import time
 import uuid
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
 
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.mov', '.webm', '.m4v', '.avi', '.ts', '.mpg', '.mpeg', '.ogv'}
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
@@ -272,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/health':
-            self.reply(200, {'status': 'ok'})
+            self.reply(200, {'status': 'ok', 'version': version('kukkiri')})
         elif self.path == '/jobs':
             self.reply(200, self.server.worker.list())
         elif re.fullmatch(r'/jobs/[a-f0-9]{32}/log', self.path):

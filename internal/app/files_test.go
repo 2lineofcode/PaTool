@@ -73,11 +73,68 @@ func TestVideoStreamRangeAndBoundary(t *testing.T) {
 	w = httptest.NewRecorder()
 	handler(w, httptest.NewRequest("GET", "/api/files/stream?path=bad.html", nil))
 	if w.Code != 415 {
-		t.Fatal("served nonvideo inline")
+		t.Fatal("served HTML inline")
 	}
 	w = httptest.NewRecorder()
 	handler(w, httptest.NewRequest("GET", "/api/files/stream?path=../outside.mp4", nil))
 	if w.Code != 400 {
 		t.Fatal("invalid video path accepted")
+	}
+}
+
+func TestImageStreamPreview(t *testing.T) {
+	root := t.TempDir()
+	for _, test := range []struct{ name, contentType, body string }{
+		{"Photo #1.PNG", "image/png", "\x89PNG\r\n\x1a\n"},
+		{"photo.jpg", "image/jpeg", "\xff\xd8\xff"},
+		{"drawing.svg", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"/>`},
+	} {
+		if err := os.WriteFile(filepath.Join(root, test.name), []byte(test.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		filesHandler(root, "stream")(w, httptest.NewRequest("GET", "/api/files/stream?path="+url.QueryEscape(test.name), nil))
+		if w.Code != 200 || w.Body.String() != test.body || w.Header().Get("Content-Type") != test.contentType ||
+			!strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline;") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: %d %q %v", test.name, w.Code, w.Body.String(), w.Header())
+		}
+		if test.contentType == "image/svg+xml" && !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
+			t.Fatal("SVG preview was not sandboxed")
+		}
+	}
+}
+
+func TestTextPreviewUsesContentAndLimitsSize(t *testing.T) {
+	root := t.TempDir()
+	prefix := strings.Repeat("a", textPreviewLimit-1)
+	for _, test := range []struct {
+		name, contents, text string
+		code                 int
+		truncated            bool
+	}{
+		{"without-extension", "GPU siap\r\n", "GPU siap\r\n", 200, false},
+		{"source.html", "<script>alert(1)</script>", "<script>alert(1)</script>", 200, false},
+		{"empty", "", "", 200, false},
+		{"gpu.log", prefix + "界", prefix, 200, true},
+		{"part000.h264", "\x00\x00\x01\x67", "", 415, false},
+		{"binary.json", "\xff\xfe", "", 415, false},
+	} {
+		if err := os.WriteFile(filepath.Join(root, test.name), []byte(test.contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		filesHandler(root, "text")(w, httptest.NewRequest("GET", "/api/files/text?path="+url.QueryEscape(test.name), nil))
+		if w.Code != test.code {
+			t.Fatalf("%s: got status %d, want %d", test.name, w.Code, test.code)
+		}
+		if w.Code == 200 {
+			var result struct {
+				Text      string
+				Truncated bool
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Text != test.text || result.Truncated != test.truncated {
+				t.Fatalf("%s: preview mismatch (decode error %v)", test.name, err)
+			}
+		}
 	}
 }

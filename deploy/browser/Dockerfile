@@ -5,3 +5,5 @@ RUN sed -i 's|</body>|<script type="module" src="app/patool-bridge.js"></script>
 RUN sed -i 's|"DefaultDownloadDirectory": "/config/Downloads"|"DefaultDownloadDirectory": "/output"|' /etc/chromium/policies/managed/managed_policies.json /etc/chromium/policies/managed/managed_policies.json.bk
 COPY downloads.json /etc/chromium/policies/recommended/patool-downloads.json
 COPY secure-dns.json /etc/chromium/policies/managed/patool-secure-dns.json
+RUN version="$(chromium --version | cut -d ' ' -f 2)" && test -n "$version" \
+    && printf '{"version":"%s"}\n' "$version" > /opt/noVNC/patool-version.json

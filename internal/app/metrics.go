@@ -22,6 +22,7 @@ type hostMetrics struct {
 	VRAMTotalMiB     *float64 `json:"vramTotalMiB"`
 	CPU              *float64 `json:"cpu"`
 	GPU              *float64 `json:"gpu"`
+	GPUName          string   `json:"gpuName,omitempty"`
 	RAM              *float64 `json:"ram"`
 	Disk             *float64 `json:"disk"`
 }
@@ -157,7 +158,7 @@ func networkRates(previous, current networkSample, elapsed time.Duration) (downl
 	return &rx, &tx
 }
 
-func metricsHandler() http.HandlerFunc {
+func metricsHandler(gpuName string) http.HandlerFunc {
 	var mu sync.Mutex
 	var checked time.Time
 	var previous cpuSample
@@ -171,7 +172,7 @@ func metricsHandler() http.HandlerFunc {
 		mu.Lock()
 		defer mu.Unlock()
 		if time.Since(checked) > 5*time.Second {
-			var next hostMetrics
+			next := hostMetrics{GPUName: gpuName}
 			sampled := time.Now()
 			devices, devErr := os.ReadFile("/host/netdev")
 			routes, routeErr := os.ReadFile("/host/netroute")

@@ -22,7 +22,7 @@ export function VideoPreview({ path }: { path: string }) {
     const element = document.createElement('video-js')
     element.classList.add('vjs-big-play-centered')
     container.current!.appendChild(element)
-    const instance = videojs(element, { controls: true, fluid: true, preload: 'metadata', playbackRates: [0.5, 1, 1.25, 1.5, 2], html5: { nativeTextTracks: false }, sources: [{ src: `/api/files/stream?${new URLSearchParams({ path })}`, type: videoType(path)! }] })
+    const instance = videojs(element, { controls: true, fluid: true, aspectRatio: '16:9', preload: 'metadata', playbackRates: [0.5, 1, 1.25, 1.5, 2], html5: { nativeTextTracks: false }, sources: [{ src: `/api/files/stream?${new URLSearchParams({ path })}`, type: videoType(path)! }] })
     player.current = instance
     instance.on('error', () => setError('Video tidak bisa diputar. Codec file mungkin tidak didukung browser.'))
     return () => {

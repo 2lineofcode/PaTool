@@ -5,16 +5,16 @@ import '@xterm/xterm/css/xterm.css'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-export default function HostTerminal() {
+export default function HostTerminal({ open }: { open: boolean }) {
   const area = useRef<HTMLDivElement>(null)
+  const loginForm = useRef<HTMLFormElement>(null)
   const terminal = useRef<Terminal | null>(null)
   const socket = useRef<WebSocket | null>(null)
-  const [available, setAvailable] = useState(false)
+  const [available, setAvailable] = useState<boolean | null>(null)
   const [status, setStatus] = useState('Memeriksa akses terminal…')
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'connected'>('idle')
 
   useEffect(() => {
-    const controller = new AbortController()
     const term = new Terminal({
       disableStdin: true,
       fontSize: 14,
@@ -25,7 +25,9 @@ export default function HostTerminal() {
     term.loadAddon(fit)
     term.open(element)
     terminal.current = term
-    const resize = new ResizeObserver(() => fit.fit())
+    const resize = new ResizeObserver(() => {
+      if (element.clientWidth && element.clientHeight) fit.fit()
+    })
     resize.observe(element)
     const input = term.onData(data => {
       const ws = socket.current
@@ -35,18 +37,7 @@ export default function HostTerminal() {
       const ws = socket.current
       if (!term.options.disableStdin && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ rows, cols }))
     })
-    fetch('/api/terminal', { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error()
-      const { available } = await response.json() as { available: boolean }
-      if (!controller.signal.aborted) {
-        setAvailable(available)
-        setStatus(available ? 'Siap dihubungkan.' : 'Buka PaTool lewat alamat Tailscale untuk memakai terminal.')
-      }
-    }).catch(() => {
-      if (!controller.signal.aborted) setStatus('Akses terminal gagal diperiksa. Buka ulang panel.')
-    })
     return () => {
-      controller.abort()
       const ws = socket.current
       socket.current = null
       ws?.close()
@@ -58,6 +49,31 @@ export default function HostTerminal() {
     }
   }, [])
 
+  useEffect(() => {
+    if (!open) {
+      loginForm.current?.reset()
+      return
+    }
+    if (available !== null) return
+    const controller = new AbortController()
+    setStatus('Memeriksa akses terminal…')
+    fetch('/api/terminal', { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error()
+      const { available } = await response.json() as { available: boolean }
+      if (!controller.signal.aborted) {
+        setAvailable(available)
+        setStatus(available ? 'Siap dihubungkan.' : 'Buka PaTool lewat alamat Tailscale untuk memakai terminal.')
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setStatus('Akses terminal gagal diperiksa. Buka ulang panel.')
+    })
+    return () => controller.abort()
+  }, [open, available])
+
+  useEffect(() => {
+    if (open && phase === 'connected') terminal.current?.focus()
+  }, [open, phase])
+
   return <>
     <div className="flex items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground" role="status">{status}</p>
@@ -66,7 +82,7 @@ export default function HostTerminal() {
     <div className="min-h-0 flex-1 overflow-hidden rounded-md bg-[#111111] p-3">
       <div className="h-full" aria-label="Terminal SSH" ref={area} />
     </div>
-    {available && phase === 'idle' && <form className="flex items-end gap-2" onSubmit={event => {
+    {available && phase === 'idle' && <form ref={loginForm} className="flex items-end gap-2" onSubmit={event => {
       event.preventDefault()
       const term = terminal.current
       if (!term || socket.current) return
@@ -95,7 +111,6 @@ export default function HostTerminal() {
           setStatus('SSH terhubung.')
           term.options.disableStdin = false
           ws.send(JSON.stringify({ rows: term.rows, cols: term.cols }))
-          term.focus()
         } else {
           serverError = event.data
           setStatus(serverError)

@@ -27,3 +27,21 @@ func TestServerFrontendHealthAndMutationProtection(t *testing.T) {
 		}
 	}
 }
+
+func TestFrontendGPUTitle(t *testing.T) {
+	dist := fstest.MapFS{"index.html": {Data: []byte("<title>Patool</title>")}}
+	for _, test := range []struct{ gpu, title string }{
+		{"NVIDIA RTX PRO 4000 Blackwell", "Patool — RTX PRO 4000"},
+		{"NVIDIA GeForce RTX 4070 SUPER", "Patool — RTX 4070 Super"},
+		{"NVIDIA H200", "Patool — H200"},
+		{"NVIDIA Test <GPU>", "Patool — Test &lt;GPU&gt;"},
+		{"", "Patool"},
+	} {
+		handler := frontendHandler(dist, test.gpu)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/?folder=Zample", nil))
+		if want := "<title>" + test.title + "</title>"; response.Code != http.StatusOK || response.Body.String() != want {
+			t.Errorf("GPU %q: got %d %q, want 200 %q", test.gpu, response.Code, response.Body.String(), want)
+		}
+	}
+}

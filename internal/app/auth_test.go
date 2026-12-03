@@ -32,7 +32,7 @@ func TestAuthLifecycle(t *testing.T) {
 	if got := authRequest(h, "GET", "/api/files?path=.", "", nil); got.Code != 401 {
 		t.Fatal(got.Code)
 	}
-	for _, route := range []string{"/api/files/metadata?path=video.mp4", "/api/compress", "/api/kiyo", "/api/files/download?path=a.mp4", "/api/files/stream?path=a.mp4", "/api/metrics"} {
+	for _, route := range []string{"/api/files/metadata?path=video.mp4", "/api/compress", "/api/kiyo", "/api/files/download?path=a.mp4", "/api/files/stream?path=a.mp4", "/api/files/text?path=job.json", "/api/metrics"} {
 		if got := authRequest(h, "GET", route, "", nil); got.Code != 401 {
 			t.Fatal(route, got.Code)
 		}
