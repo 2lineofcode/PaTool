@@ -6,6 +6,7 @@ services:
       context: ..
       dockerfile: deploy/patool/Dockerfile
     restart: unless-stopped
+    user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     gpus: all
     networks: [default, translation]
     environment:
@@ -47,8 +48,8 @@ services:
       - apparmor=${BROWSER_APPARMOR_PROFILE:-unconfined}
       - seccomp=./browser/seccomp.json
     environment:
-      USER_ID: "1000"
-      GROUP_ID: "1000"
+      USER_ID: "${PATOOL_UID:-1000}"
+      GROUP_ID: "${PATOOL_GID:-1000}"
       TZ: Asia/Jakarta
       KEEP_APP_RUNNING: "1"
       DISPLAY_WIDTH: "1600"
@@ -65,23 +66,26 @@ services:
   whisper:
     image: onerahmet/openai-whisper-asr-webservice:latest-gpu
     restart: unless-stopped
+    user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     gpus: all
     ports:
       - "0.0.0.0:9000:9000"
     environment:
+      HOME: /cache
+      XDG_CACHE_HOME: /cache
       ASR_ENGINE: faster_whisper
       ASR_MODEL: ${ASR_MODEL:-medium}
       ASR_DEVICE: cuda
       ASR_QUANTIZATION: float16
       MODEL_IDLE_TIMEOUT: "300"
     volumes:
-      - ${WHISPER_CACHE_DIR:-../.appdata/whisper-cache}:/root/.cache
+      - ${WHISPER_CACHE_DIR:-../.appdata/whisper-cache}:/cache
     dns: [1.1.1.1, 8.8.8.8]
 
   translate:
     image: ghcr.io/ggml-org/llama.cpp@sha256:748b8561f64c23e7314af553d51d072831822e4856c75abac3647e5988fdb366
     restart: unless-stopped
-    user: "1000:1000"
+    user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     gpus: all
     networks: [translation]
     command:
@@ -124,9 +128,13 @@ services:
       - translate
 
   ffmate:
-    build: ./ffmate
+    build:
+      context: ./ffmate
+      args:
+        PATOOL_UID: ${PATOOL_UID:-1000}
+        PATOOL_GID: ${PATOOL_GID:-1000}
     restart: unless-stopped
-    user: "1000:1000"
+    user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     gpus: all
     environment:
       NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
@@ -146,9 +154,14 @@ services:
       start_period: 15s
 
   kiyo-worker:
-    build: ./kiyo
+    build:
+      context: ./kiyo
+      target: worker
+      args: &kiyo-runtime-args
+        PATOOL_UID: ${PATOOL_UID:-1000}
+        PATOOL_GID: ${PATOOL_GID:-1000}
     restart: unless-stopped
-    user: "1000:1000"
+    user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     gpus: all
     environment:
       NVIDIA_DRIVER_CAPABILITIES: all
@@ -169,11 +182,16 @@ services:
       retries: 3
 
   kiyo:
-    image: ghcr.io/treehog2/kukkiri@sha256:641ea90c0914559008977c201bf04c57a69f650d2a1827b38f99bb4961aa2d52
+    build:
+      context: ./kiyo
+      target: runtime
+      args: *kiyo-runtime-args
     profiles: [tools]
     gpus: all
-    user: "1000:1000"
+    user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     environment:
+      PATOOL_UID: ${PATOOL_UID:-1000}
+      PATOOL_GID: ${PATOOL_GID:-1000}
       NVIDIA_DRIVER_CAPABILITIES: all
       KUKKIRI_WEIGHTS: /weights
       KUKKIRI_LOG_DIR: /data/logs

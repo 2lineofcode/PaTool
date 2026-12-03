@@ -34,7 +34,7 @@ class EnvTests(unittest.TestCase):
         config = json.loads(result.stdout)
         self.assert_download_mounts(config, ROOT / '.appdata/downloads')
         cache_mounts = {
-            'whisper': {'/root/.cache': 'whisper-cache'},
+            'whisper': {'/cache': 'whisper-cache'},
             'kiyo-worker': {'/data': 'kiyo', '/weights': 'kiyo-weights'},
             'kiyo': {'/data': 'kiyo', '/weights': 'kiyo-weights'},
             'translate': {'/models': 'hy-mt2'},
@@ -45,6 +45,19 @@ class EnvTests(unittest.TestCase):
                 self.assertEqual(mounts[target]['type'], 'bind', (service, target))
                 self.assertEqual(mounts[target]['source'], str(ROOT / '.appdata' / directory))
         self.assertTrue(config['services']['translate']['volumes'][0]['read_only'])
+
+    def test_host_identity_is_used_for_data_services(self):
+        result = self.compose(self.clean_environment() | {'PATOOL_UID': '1002', 'PATOOL_GID': '1003'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        services = json.loads(result.stdout)['services']
+        for name in ('patool', 'whisper', 'translate', 'ffmate', 'kiyo-worker', 'kiyo'):
+            self.assertEqual(services[name]['user'], '1002:1003', name)
+        browser = services['browser']['environment']
+        self.assertEqual((browser['USER_ID'], browser['GROUP_ID']), ('1002', '1003'))
+        for name in ('ffmate', 'kiyo-worker', 'kiyo'):
+            args = services[name]['build']['args']
+            self.assertEqual((args['PATOOL_UID'], args['PATOOL_GID']), ('1002', '1003'), name)
+        self.assertEqual(services['whisper']['environment']['XDG_CACHE_HOME'], '/cache')
 
     def test_patool_host_port_defaults_to_8080_and_can_be_overridden(self):
         for override, published in [({}, '8080'), ({'PATOOL_PORT': '18080'}, '18080')]:

@@ -1,5 +1,6 @@
 ENV_FILE ?= .env
-COMPOSE = docker compose --env-file "$(ENV_FILE)" -f deploy/compose.yaml
+DOCKER ?= docker
+COMPOSE = $(DOCKER) compose --env-file "$(ENV_FILE)" -f deploy/compose.yaml
 ARGS ?= --help
 SERVICE ?=
 .DEFAULT_GOAL := help
@@ -29,9 +30,9 @@ translate-model: appdata
 	sh deploy/models/translate.sh
 prepare: config translate-model
 	$(COMPOSE) --profile tools pull --ignore-buildable
-	$(COMPOSE) build --pull
+	$(COMPOSE) --profile tools build --pull
 	$(COMPOSE) run --rm --no-deps -T --entrypoint /app/.venv/bin/python whisper - < deploy/models/whisper.py
-	$(COMPOSE) run --rm --no-deps -T --user 0:0 --entrypoint sh kiyo -c 'mkdir -p /weights /data && chown 1000:1000 /weights /data'
+	$(COMPOSE) run --rm --no-deps -T --user 0:0 --entrypoint sh kiyo -c 'mkdir -p /weights /data && chown "$${PATOOL_UID}:$${PATOOL_GID}" /weights /data'
 	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-v4
 	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-ltx-v1
 
@@ -57,10 +58,10 @@ ps:
 	$(COMPOSE) ps
 
 kiyo: appdata
-	$(COMPOSE) run --rm --no-deps kiyo $(ARGS)
+	$(COMPOSE) run --build --rm --no-deps kiyo $(ARGS)
 
 kiyo-check: appdata
-	$(COMPOSE) run --rm --no-deps kiyo check
+	$(COMPOSE) run --build --rm --no-deps kiyo check
 
 test-deploy:
 	python3 deploy/tests/check_compose.py

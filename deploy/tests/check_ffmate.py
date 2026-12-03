@@ -25,7 +25,10 @@ def api(path, payload=None, method=None):
 assert api('/health')['status'] == 'ok'
 for path in ['/ui/', '/swagger/index.html']:
     assert request(path)
-assert inside('id', '-u').strip() == '1000'
+config = json.loads(subprocess.check_output([*compose, 'config', '--format', 'json'], cwd=root))
+uid = inside('id', '-u').strip()
+gid = inside('id', '-g').strip()
+assert uid != '0' and f'{uid}:{gid}' == config['services']['ffmate']['user']
 directory = inside('mktemp', '-d', '/downloads/ffmate-smoke-XXXXXXXX').strip()
 assert directory.startswith('/downloads/ffmate-smoke-')
 tasks = []

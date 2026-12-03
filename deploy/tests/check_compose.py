@@ -63,7 +63,7 @@ assert {'/host/netdev', '/host/netroute'} <= {v['target'] for v in services['pat
 
 assert next(v['source'] for v in services['browser']['volumes'] if v['target']=='/output') == next(v['source'] for v in services['browser']['volumes'] if v['target']=='/config/Downloads')
 
-assert 'apparmor=unconfined' in services['browser']['security_opt']
+assert 'apparmor=patool-browser' in services['browser']['security_opt']
 assert not services['browser'].get('cap_add')
 sandbox = json.loads((root / 'deploy/browser/seccomp.json').read_text())
 assert {'unshare', 'clone', 'setns', 'mount', 'umount2', 'pivot_root'} <= set(sandbox['syscalls'][-1]['names'])
