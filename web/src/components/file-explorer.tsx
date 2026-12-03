@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent } from 'react'
 import { ContextMenu, Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -67,9 +67,38 @@ function TreeNode({ item, depth, render, search, filter, revision }: { item: Ite
   return <>{render(item, depth, expand)}{expanded && <div className="tree-children">{error ? <span className="tree-message" role="alert">{error}</span> : !visible ? <span className="tree-message">Memuat…</span> : visible.length === 0 ? <span className="tree-message">Tidak ada item.</span> : visible.map(child => <TreeNode key={child.path} item={child} depth={depth + 1} render={render} search={search} filter={filter} revision={revision} />)}</div>}</>
 }
 
+const minColumnWidth = 220
+const maxColumnWidth = 1000
+
 function FileColumn({ path, revision, entries, children }: { path: string; revision: number; entries?: Item[] | null; children: (items: Item[] | null, error: string) => ReactNode }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [error, setError] = useState('')
+  const [width, setWidth] = useState<number>()
+  const column = useRef<HTMLDivElement>(null)
+  const manuallyResized = useRef(false)
+  const resize = useRef<{ startX: number; startWidth: number } | null>(null)
+  function resizeTo(next: number) {
+    setWidth(Math.min(maxColumnWidth, Math.max(minColumnWidth, Math.round(next))))
+  }
+  function fitColumn() {
+    const pane = column.current
+    if (!pane) return
+    pane.classList.add('file-column-measuring')
+    let required = (pane.querySelector<HTMLElement>('.file-column-heading')?.offsetWidth ?? 0) + 1
+    for (const row of pane.querySelectorAll<HTMLElement>('.file-item')) {
+      const content = row.querySelector<HTMLElement>('.file-primary')
+      if (!content) continue
+      const { paddingLeft, paddingRight } = getComputedStyle(row)
+      const inset = pane.offsetWidth - row.offsetWidth + parseFloat(paddingLeft) + parseFloat(paddingRight)
+      required = Math.max(required, content.offsetWidth + inset)
+    }
+    pane.classList.remove('file-column-measuring')
+    resizeTo(Math.ceil(required) + 8)
+  }
+  const visibleItems = entries === undefined ? items : entries
+  useLayoutEffect(() => {
+    if (!manuallyResized.current && visibleItems !== null) fitColumn()
+  }, [visibleItems, children])
   useEffect(() => {
     if (entries !== undefined) {
       if (entries !== null) setItems(entries)
@@ -83,7 +112,31 @@ function FileColumn({ path, revision, entries, children }: { path: string; revis
     })
     return () => controller.abort()
   }, [path, revision, entries])
-  return children(entries === undefined ? items : entries, entries === undefined ? error : '')
+  return <div className="file-column" data-current={entries !== undefined || undefined} ref={column} style={{ flexBasis: width }}>
+    {children(visibleItems, entries === undefined ? error : '')}
+    <div className="file-column-resize" role="separator" aria-orientation="vertical" aria-label={`Lebar kolom ${folderLabel(path)}`} aria-valuemin={minColumnWidth} aria-valuemax={maxColumnWidth} aria-valuenow={width ?? 340} tabIndex={0}
+      title="Klik dua kali untuk menyesuaikan lebar kolom" onDoubleClick={fitColumn}
+      onPointerDown={event => {
+        if (event.button !== 0 || !column.current) return
+        event.preventDefault()
+        resize.current = { startX: event.clientX, startWidth: column.current.offsetWidth }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={event => {
+        if (resize.current && event.currentTarget.hasPointerCapture(event.pointerId)) {
+          manuallyResized.current = true
+          resizeTo(resize.current.startWidth + event.clientX - resize.current.startX)
+        }
+      }}
+      onLostPointerCapture={() => { resize.current = null }}
+      onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); fitColumn(); return }
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        manuallyResized.current = true
+        if (column.current) resizeTo(column.current.offsetWidth + (event.key === 'ArrowLeft' ? -24 : 24))
+      }} />
+  </div>
 }
 
 export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload: (files: File[], folder: string) => void; uploadRevision: number }) {
@@ -410,13 +463,13 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         const current = path === folder
         return <FileColumn key={path} path={path} entries={current ? entries : undefined} revision={listingRevision}>{(items, columnError) => {
           const visible = items?.filter(item => matchesFile(item, '', filter))
-          return <div className="file-column" data-current={current || undefined}>
+          return <>
             <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
             <div className="file-column-items" role="listbox" aria-label={folderLabel(path)} aria-multiselectable="true" onKeyDown={shortcuts}>
               {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <p className="file-column-message" role="status">Memuat…</p> : visible.map(item => renderItem(item))}
             </div>
             {visible && !visible.length && (current ? !error && emptyState(!!items?.length) : !columnError && <p className="file-column-message">{items?.length ? 'Tidak ada item yang cocok.' : 'Folder kosong.'}</p>)}
-          </div>
+          </>
         }}</FileColumn>
       })}
     </div> : error ? null : entries === null ? <div className="files-empty files-empty-state" role="status">{search.trim() ? 'Mencari di subfolder…' : 'Memuat file…'}</div> : !filtered.length ? emptyState(!!search.trim() || entries.length > 0) : <>

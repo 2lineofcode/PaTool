@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { Switch } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { CodeIcon, LockKeyIcon, PaintBoardIcon } from '@hugeicons/core-free-icons'
+import { ChromeIcon, CodeIcon, LockKeyIcon, PaintBoardIcon } from '@hugeicons/core-free-icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PasswordDialog } from '@/components/password-dialog'
@@ -45,7 +46,11 @@ function EnvironmentSettings() {
   </section>
 }
 
-export function SettingsPanel({ active }: { active: boolean }) {
+export function SettingsPanel({ active, keepBrowserConnected, onKeepBrowserConnectedChange }: {
+  active: boolean
+  keepBrowserConnected: boolean
+  onKeepBrowserConnectedChange: (checked: boolean) => void
+}) {
   return <div className="settings-panel">
     <section className="settings-section" aria-labelledby="settings-appearance">
       <header className="settings-heading"><HugeiconsIcon icon={PaintBoardIcon} size={18} aria-hidden="true" /><h2 id="settings-appearance">Tampilan</h2></header>
@@ -59,6 +64,18 @@ export function SettingsPanel({ active }: { active: boolean }) {
       <div className="settings-row">
         <div><h3>Password akun</h3><p>Ganti password untuk mengakhiri sesi di perangkat lain.</p></div>
         <PasswordDialog />
+      </div>
+    </section>
+    <section className="settings-section col-span-full" aria-labelledby="settings-browser">
+      <header className="settings-heading"><HugeiconsIcon icon={ChromeIcon} size={18} aria-hidden="true" /><h2 id="settings-browser">Browser</h2></header>
+      <div className="settings-row">
+        <div>
+          <h3><label htmlFor="keep-browser-connected">Pertahankan koneksi Browser saat pindah halaman</label></h3>
+          <p id="keep-browser-connected-description">Kembali ke Browser lebih cepat dengan membiarkan tampilan Chromium tetap terhubung.</p>
+        </div>
+        <Switch.Root id="keep-browser-connected" aria-describedby="keep-browser-connected-description" checked={keepBrowserConnected} onCheckedChange={onKeepBrowserConnectedChange} className="flex h-5 w-9 cursor-pointer items-center rounded-full border border-border bg-muted px-0.5 data-[state=checked]:bg-primary">
+          <Switch.Thumb className="size-3.5 rounded-full bg-muted-foreground transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-primary-foreground" />
+        </Switch.Root>
       </div>
     </section>
     {active && <EnvironmentSettings />}

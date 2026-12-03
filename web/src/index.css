@@ -102,7 +102,7 @@ html:has(.workspace-shell) { scroll-padding-block: 64px 44px; }
 .wordmark { color: var(--foreground); font-size: 18px; font-weight: 600; letter-spacing: -.04em; text-decoration: none; }
 .title-divider { color: var(--muted-foreground); }
 h1 { margin: 0; font-size: 14px; font-weight: 500; min-width: 0; overflow-wrap: break-word; text-wrap: balance; }
-.topbar button { min-width: 44px; min-height: 44px; color: var(--muted-foreground); }
+.topbar button { color: var(--muted-foreground); }
 main { width: 100%; padding-block: var(--space-md); }
 h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-width: 0; overflow-wrap: break-word; text-wrap: balance; }
 .status { flex-shrink: 0; gap: 4px; font-size: 12px; font-weight: 400; padding: 4px 8px; border-radius: 6px; }
@@ -243,7 +243,9 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .file-items { flex: 1; min-height: 0; overflow-y: auto; }
 .view-grid { align-content: start; }
 .view-columns { display: flex; overflow: auto hidden; border: 1px solid var(--border); border-radius: 8px; }
-.file-column { flex: 0 0 clamp(220px, 25%, 340px); display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
+.file-column { position: relative; flex: 0 0 clamp(220px, 25%, 340px); display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
+.file-column-resize { position: absolute; z-index: 1; inset: 0 -1px 0 auto; width: 8px; cursor: col-resize; touch-action: none; }
+.file-column-resize:is(:hover, :focus-visible, :active) { box-shadow: inset -2px 0 var(--ring); outline-offset: -2px; }
 .file-column-heading { flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
 .file-column[data-current] .file-column-heading { background: var(--secondary); color: var(--foreground); }
 .file-column-items { overflow-y: auto; min-height: 0; flex: 1; padding: 4px; }
@@ -251,6 +253,7 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .file-column .file-item { display: block; min-height: 32px; padding: 6px 8px; border: 0; }
 .file-column .file-primary { gap: 8px; }
 .file-column .file-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-column-measuring :is(.file-column-heading, .file-primary) { width: max-content; }
 .file-column .file-meta { display: none; }
 .file-column .file-item[data-open-folder] { background: var(--secondary); color: var(--foreground); font-weight: 500; }
 .file-column-chevron { flex-shrink: 0; margin-left: auto; color: var(--muted-foreground); }

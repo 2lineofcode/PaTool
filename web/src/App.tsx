@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, ArrowUpRight01Icon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ServerFooter } from '@/components/server-footer'
@@ -9,6 +9,7 @@ import { SettingsPanel } from '@/components/settings-panel'
 import { KiyoPanel } from '@/components/kiyo-panel'
 import { SubtitlePanel } from '@/components/subtitle-panel'
 import { DownloadPanel } from '@/components/download-panel'
+import { useStoredPreference } from '@/lib/use-stored-preference'
 import { CompressPanel } from '@/components/compress-panel'
 import { UploadQueue, useUploadQueue } from '@/components/upload-queue'
 import { FileExplorer } from '@/components/file-explorer'
@@ -38,6 +39,11 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [hash, setHash] = useState(() => location.hash)
   const page = parsePage(hash)
+  const [keepBrowserConnected, setKeepBrowserConnected] = useStoredPreference('patool-keep-browser-connected', false)
+  const [browserOpened, setBrowserOpened] = useState(page === 'download' && keepBrowserConnected)
+  useEffect(() => {
+    if (!keepBrowserConnected || page === 'download') setBrowserOpened(keepBrowserConnected)
+  }, [keepBrowserConnected, page])
   const uploads = useUploadQueue()
   useEffect(() => {
     const update = () => setHash(location.hash)
@@ -85,17 +91,8 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
     const timer = window.setInterval(() => { if (mounted.current) void refresh(controller.signal) }, 30000)
     return () => { mounted.current = false; controller.abort(); clearInterval(timer) }
   }, [refresh])
-  function appURL(service: Service) {
-    const url = new URL(location.href)
-    url.port = String(service.port); url.pathname = service.path; url.search = ''; url.hash = ''
-    return url.href
-  }
   const all = data?.services ?? []
   const selected = page === 'log' ? { name: 'Lihat log' } : page === 'settings' ? settings : navigation.find(item => item.id === page)!
-  function serviceLink(id: string, label: string) {
-    const service = all.find(s => s.id === id)
-    return service ? <Button variant="outline" asChild><a href={appURL(service)} target="_blank" rel="noopener noreferrer">{label}<HugeiconsIcon icon={ArrowUpRight01Icon} size={14} /></a></Button> : null
-  }
   function status(id?: string) {
     const service = all.find(s => s.id === id)
     if (!service) return <Badge variant="outline" className="status">{id ? 'Memuat…' : 'CLI'}</Badge>
@@ -123,7 +120,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
           <div className="flex items-center gap-1">
             <Dialog.Root open={terminalOpen} onOpenChange={setTerminalOpen}>
               <Dialog.Trigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Terminal" title="Terminal"><HugeiconsIcon icon={TerminalIcon} size={18} aria-hidden="true" /></Button>
+                <Button variant="outline" size="icon-lg" aria-label="Terminal" title="Terminal"><HugeiconsIcon icon={TerminalIcon} size={18} aria-hidden="true" /></Button>
               </Dialog.Trigger>
               <Dialog.Portal>
                 <Dialog.Overlay className="file-dialog-overlay" />
@@ -138,7 +135,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
                 </Dialog.Content>
               </Dialog.Portal>
             </Dialog.Root>
-            <Button variant="ghost" size="icon" aria-label="Keluar" title="Keluar" disabled={loggingOut} onClick={async () => {
+            <Button variant="outline" size="icon-lg" aria-label="Keluar" title="Keluar" disabled={loggingOut} onClick={async () => {
               setLoggingOut(true)
               try {
                 await onLogout()
@@ -182,9 +179,9 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
             </div>
           </div>}
           {/* Keep theme synchronization active on every page. */}
-          <div hidden={page !== 'settings'}><SettingsPanel active={page === 'settings'} /></div>
-          {page === 'download' && <DownloadPanel />}
-          {page === 'subtitle' && <SubtitlePanel whisperLink={serviceLink('whisper', 'Buka Whisper')} />}
+          <div hidden={page !== 'settings'}><SettingsPanel active={page === 'settings'} keepBrowserConnected={keepBrowserConnected} onKeepBrowserConnectedChange={setKeepBrowserConnected} /></div>
+          {(page === 'download' || (keepBrowserConnected && browserOpened)) && <div hidden={page !== 'download'}><DownloadPanel /></div>}
+          {page === 'subtitle' && <SubtitlePanel />}
           {page === 'compress' && <CompressPanel />}
           {page === 'kiyo' && <KiyoPanel />}
           {page === 'log' && <JobLogPage key={hash} query={hash.split('?')[1] ?? ''} />}

@@ -1,8 +1,10 @@
+import { useStoredPreference } from '@/lib/use-stored-preference'
 import { useOutputConflict } from '@/components/use-output-conflict'
 import { JobMoreMenu } from '@/components/job-more-menu'
 import { Layers01Icon } from '@hugeicons/core-free-icons'
 import { Badge } from '@/components/ui/badge'
 import { JobEmptyState } from '@/components/job-empty-state'
+import { JobQueueHeading, useHideCompleted } from '@/components/job-queue-heading'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { MediaPicker } from '@/components/media-picker'
@@ -25,20 +27,34 @@ async function responseJSON<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error((await response.text()).trim() || `Permintaan gagal (${response.status}).`)
   return response.json()
 }
+const defaultPreset = builtinCompressionPresets.find(preset => preset.id === 'small1080')!
+const defaultSelection = { presetID: defaultPreset.id, options: defaultPreset.options }
+
+function parseSelection(value: unknown) {
+  const saved = value as Partial<typeof defaultSelection> | null
+  if (typeof saved?.presetID !== 'string' || !saved.options) return defaultSelection
+  for (const key of Object.keys(defaultPreset.options) as (keyof CompressionOptions)[]) {
+    if (typeof saved.options[key] !== typeof defaultPreset.options[key]) return defaultSelection
+  }
+  if ((saved.options.engine !== undefined && typeof saved.options.engine !== 'string') ||
+      (saved.options.targetSizeMB !== undefined && typeof saved.options.targetSizeMB !== 'number')) return defaultSelection
+  return { presetID: saved.presetID, options: saved.options }
+}
+
 export function CompressPanel() {
   const outputConflict = useOutputConflict()
-  const [sampleStart, setSampleStart] = useState(0)
+  const [sampleStart, setSampleStart] = useStoredPreference('patool-compress-sample-start', 0)
   const [comparison, setComparison] = useState<Job | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [video, setVideo] = useState(initialVideo)
-  const [options, setOptions] = useState<CompressionOptions>({ ...builtinCompressionPresets.find(preset => preset.id === 'small1080')!.options })
-  const [presetID, setPresetID] = useState('small1080')
+  const [{ presetID, options }, setSelection] = useStoredPreference('patool-compress-preset', defaultSelection, parseSelection)
   const [presets, setPresets] = useState<CompressionPreset[]>([])
   const [presetError, setPresetError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [draft, setDraft] = useState(options)
   const [presetName, setPresetName] = useState('')
   const [jobs, setJobs] = useState<Job[]>([])
+  const [hideCompleted, setHideCompleted] = useHideCompleted('compress')
   const [deletedJobFiles, setDeletedJobFiles] = useState<Set<string>>(() => new Set())
   const [jobsLoaded, setJobsLoaded] = useState(false)
   const [jobsError, setJobsError] = useState('')
@@ -73,14 +89,14 @@ export function CompressPanel() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Compress gagal dimulai.') }
     finally { setBusy('') }
   }
-  async function taskAction(ids: string[], action: 'cancel' | 'remove') {
+  async function taskAction(id: string, action: 'cancel' | 'remove') {
     setBusy(action); setError(''); setNotice('')
     try {
-      for (const id of ids) {
-        await responseJSON(await fetch(`/api/compress/${id}/${action}`, { method: 'POST' }))
-        if (action === 'remove') setJobs(current => current.filter(job => job.id !== id))
+      await responseJSON(await fetch(`/api/compress/${id}/${action}`, { method: 'POST' }))
+      if (action === 'remove') {
+        setJobs(current => current.filter(job => job.id !== id))
+        setNotice('Riwayat dihapus. File hasil tetap disimpan.')
       }
-      if (action === 'remove') setNotice('Riwayat dihapus. File hasil tetap disimpan.')
       else setJobs(await responseJSON<Job[]>(await fetch('/api/compress', { cache: 'no-store' })))
     } catch (e) { setError(e instanceof Error ? e.message : 'Operasi gagal.'); throw e }
     finally { setBusy('') }
@@ -89,7 +105,7 @@ export function CompressPanel() {
     setBusy('preset'); setPresetError('')
     try {
       const preset = await responseJSON<CompressionPreset>(await fetch('/api/compress/presets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: presetName, options: draft }) }))
-      setPresets(current => [preset, ...current]); setOptions({ ...draft }); setPresetID(preset.id); setSettingsOpen(false); setPresetName('')
+      setPresets(current => [preset, ...current]); setSelection({ presetID: preset.id, options: { ...draft } }); setSettingsOpen(false); setPresetName('')
     } catch (e) { setPresetError(e instanceof Error ? e.message : 'Preset gagal disimpan.') }
     finally { setBusy('') }
   }
@@ -97,17 +113,21 @@ export function CompressPanel() {
     setBusy('preset'); setPresetError('')
     try {
       await responseJSON(await fetch(`/api/compress/presets/${presetID}/remove`, { method: 'POST' }))
-      setPresets(current => current.filter(preset => preset.id !== presetID)); setPresetID('custom')
+      setPresets(current => current.filter(preset => preset.id !== presetID)); setSelection({ presetID: 'custom', options })
     } catch (e) { setPresetError(e instanceof Error ? e.message : 'Preset gagal dihapus.') }
     finally { setBusy('') }
   }
 
-  const completed = jobs.filter(job => job.status === 'DONE_SUCCESSFUL')
+  const availablePresets = [...builtinCompressionPresets, ...presets]
+  const selectedPreset = availablePresets.find(preset => preset.id === presetID)
+
+  const visibleJobs = hideCompleted ? jobs.filter(job => job.status !== 'DONE_SUCCESSFUL') : jobs
+
   return <section className="compress-panel" aria-label="Video compress">
     <form className="compress-form" onSubmit={event => { event.preventDefault(); void submit() }}>
       <div className="compress-heading"><h2>Video compress</h2></div>
       <label htmlFor="compress-video">Video</label><MediaPicker id="compress-video" value={video} disabled={!!busy} label="Pilih video" accepts={isCompressVideo} onChoose={(path) => { setVideo(path) }} />
-      <label htmlFor="compress-preset">Preset</label><select id="compress-preset" value={presetID} disabled={!!busy} onChange={event => { const id = event.target.value; setPresetID(id); const preset = [...builtinCompressionPresets, ...presets].find(p => p.id === id); if (preset) setOptions({ ...preset.options }) }}><option value="custom">Custom</option><optgroup label="Bawaan">{builtinCompressionPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{presets.length > 0 && <optgroup label="Preset saya">{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select>
+      <label htmlFor="compress-preset">Preset</label><select id="compress-preset" value={selectedPreset?.id ?? 'custom'} disabled={!!busy} onChange={event => { const preset = availablePresets.find(p => p.id === event.target.value); setSelection({ presetID: event.target.value, options: preset?.options ?? options }) }}><option value="custom">Custom</option><optgroup label="Bawaan">{builtinCompressionPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{presets.length > 0 && <optgroup label="Preset saya">{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select>
       <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => { setDraft({ ...options }); setPresetName(''); setSettingsOpen(true) }}>Atur preset</Button>
       {presetError && !settingsOpen && <p role="alert" className="destructive">{presetError}</p>}
       <p className="compress-hint">{options.engine === 'cpu' ? 'CPU' : 'GPU'} · {options.codec === 'hevc' ? 'H.265' : options.codec.toUpperCase()} · {options.resolution === 'original' ? 'Resolusi asli' : `≤${options.resolution}p`} · {options.targetSizeMB ? `Target ${options.targetSizeMB} MB` : options.mode === 'bitrate' ? `≈ ${downloadBytes(compressionBytesPerHour(options))}/jam` : `${options.engine === 'cpu' ? 'CRF' : 'CQ'} ${options.quality}`}</p>
@@ -115,9 +135,9 @@ export function CompressPanel() {
       <Button type="submit" disabled={!video || !!busy}>{busy === 'create' ? 'Mengirim…' : 'Compress'}</Button>
       {error && <p role="alert" className="destructive">{error}</p>}{notice && <p role="status" className="compress-hint">{notice}</p>}
     </form>
-    <div className="compress-queue"><div className="compress-heading"><h2>Antrean &amp; hasil <span className="job-count">{jobs.length}</span></h2><div className="compress-preset-actions"><span className="compress-hint">{jobs.filter(job => !job.status.startsWith('DONE_')).length} aktif</span><ConfirmAction title="Hapus riwayat selesai?" description={`Riwayat ${completed.length} job selesai beserta lognya akan dihapus. File sumber dan hasil tetap disimpan.`} confirmLabel="Hapus riwayat" onConfirm={() => taskAction(completed.map(job => job.id), 'remove')}><Button variant="outline" size="sm" disabled={!!busy || !completed.length}>Hapus selesai</Button></ConfirmAction></div></div>
+    <div className="compress-queue"><JobQueueHeading count={visibleJobs.length} hideCompleted={hideCompleted} onHideCompletedChange={setHideCompleted} />
       {jobsError && <p role="alert" className="destructive">{jobsError}</p>}
-      <div className="compress-jobs" aria-label="Antrean compress">{jobs.map(job => {
+      <div className="compress-jobs" aria-label="Antrean compress">{visibleJobs.map(job => {
         const done = job.status.startsWith('DONE_'), success = job.status === 'DONE_SUCCESSFUL'
         const progress = success ? 100 : Math.max(0, Math.min(100, job.progress || 0))
         const saved = job.inputSize && job.outputSize !== undefined ? (1 - job.outputSize / job.inputSize) * 100 : undefined
@@ -131,17 +151,17 @@ export function CompressPanel() {
           {job.options && <p className="compress-hint">{job.options.engine === 'cpu' ? 'CPU' : 'GPU'} · {job.options.codec.toUpperCase()} · {job.options.targetSizeMB ? `Target ${job.options.targetSizeMB} MB · ${job.options.videoBitrate} kbps` : job.options.mode === 'bitrate' ? `${job.options.videoBitrate} kbps` : `${job.options.engine === 'cpu' ? 'CRF' : 'CQ'} ${job.options.quality}`} · {job.options.resolution === 'original' ? 'Resolusi asli' : `≤${job.options.resolution}p`}</p>}
           <p className="compress-output" title={job.output}>{deletedJobFiles.has(job.id) ? 'File hasil sudah dihapus.' : job.output}</p>{job.error && <details><summary>Detail error</summary><pre>{job.error}</pre></details>}
             <div className="compress-job-actions">
-            {!done && <ConfirmAction title="Batalkan compress?" description={`Proses compress ${job.input} akan dihentikan. File sumber tetap disimpan.`} confirmLabel="Cancel" onConfirm={() => taskAction([job.id], 'cancel')}><Button variant="outline" size="sm" disabled={!!busy}>Cancel</Button></ConfirmAction>}
+            {!done && <ConfirmAction title="Batalkan compress?" description={`Proses compress ${job.input} akan dihentikan. File sumber tetap disimpan.`} confirmLabel="Cancel" onConfirm={() => taskAction(job.id, 'cancel')}><Button variant="outline" size="sm" disabled={!!busy}>Cancel</Button></ConfirmAction>}
             {success && !deletedJobFiles.has(job.id) && <>
               <Button variant="outline" size="sm" onClick={() => setPreview(job.output)}>Lihat hasil</Button>
               <Button variant="outline" size="sm" onClick={() => setComparison(job)}>Bandingkan</Button>
               {job.sample && job.options && <Button size="sm" disabled={!!busy} onClick={() => void submit(false, job)}>Compress penuh</Button>}
               <Button variant="outline" size="sm" asChild><a href={`/api/files/download?${new URLSearchParams({ path: job.output })}`}>Download</a></Button>
             </>}
-          <JobMoreMenu engine="compress" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={done} busy={!!busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction([job.id], 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
+          <JobMoreMenu engine="compress" id={job.id} output={job.output} hasLog={!!job.hasLog} canRemove={done} busy={!!busy} fileDeleted={deletedJobFiles.has(job.id)} onRemove={() => taskAction(job.id, 'remove')} onFileDeleted={() => setDeletedJobFiles(current => new Set([...current, job.id]))} />
           </div>
         </article>
-      })}{!jobs.length && !jobsError && <JobEmptyState loading={!jobsLoaded} icon={Layers01Icon} title="Belum ada video yang diproses" description="Pilih video dan preset di sebelah kiri. Coba sample 1 menit untuk membandingkan kualitas sebelum compress penuh." pickerId="compress-video" label="Pilih video" disabled={!!busy} />}</div>
+      })}{!visibleJobs.length && jobs.length > 0 && !jobsError && <p className="compress-hint" role="status">Semua job selesai disembunyikan.</p>}{!jobs.length && !jobsError && <JobEmptyState loading={!jobsLoaded} icon={Layers01Icon} title="Belum ada video yang diproses" description="Pilih video dan preset di sebelah kiri. Coba sample 1 menit untuk membandingkan kualitas sebelum compress penuh." pickerId="compress-video" label="Pilih video" disabled={!!busy} />}</div>
     </div>
     {comparison && <Suspense fallback={<p role="status">Memuat pembanding…</p>}><VideoComparison input={comparison.input} output={comparison.output} start={comparison.sample?.start ?? 0} duration={comparison.sample?.duration} onClose={() => setComparison(null)} details={<>{comparison.sample ? 'Sample' : 'Video penuh'}{comparison.outputSize !== undefined ? ` · Hasil ${downloadBytes(comparison.outputSize)}` : ''}{comparison.sample && comparison.outputSize !== undefined ? ` · Estimasi penuh ≈ ${downloadBytes(sampleFullSize(comparison.outputSize, comparison.sample.duration, comparison.sample.sourceDuration))}` : ''}{comparison.options ? ` · ${comparison.options.engine === 'cpu' ? 'CPU' : 'GPU'} ${comparison.options.codec.toUpperCase()} · ${comparison.options.mode === 'bitrate' ? comparison.options.videoBitrate + ' kbps' : (comparison.options.engine === 'cpu' ? 'CRF ' : 'CQ ') + comparison.options.quality}` : ''}</>} /></Suspense>}
     <Dialog.Root open={!!preview} onOpenChange={open => { if (!open) setPreview(null) }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog video-dialog"><Dialog.Title>Hasil compress</Dialog.Title><Dialog.Description className="sr-only">Preview hasil video compress.</Dialog.Description>{preview && <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview key={preview} path={preview} /></Suspense>}<div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div></Dialog.Content></Dialog.Portal></Dialog.Root>
@@ -150,7 +170,7 @@ export function CompressPanel() {
       <form className="compress-dialog-form" onSubmit={event => {
         event.preventDefault()
         if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'save') { void savePreset(); return }
-        if (JSON.stringify(draft) !== JSON.stringify(options)) { setOptions({ ...draft }); setPresetID('custom') }
+        if (JSON.stringify(draft) !== JSON.stringify(options)) { setSelection({ presetID: 'custom', options: { ...draft } }) }
         setSettingsOpen(false)
       }}>
       <label htmlFor="compress-engine">Engine<select id="compress-engine" value={draft.engine ?? 'gpu'} disabled={!!busy} onChange={event => setDraft(current => ({ ...current, engine: event.target.value, codec: event.target.value === 'cpu' ? 'hevc' : current.codec }))}><option value="gpu">GPU · NVIDIA NVENC</option><option value="cpu">CPU · x265 Medium</option></select></label>
