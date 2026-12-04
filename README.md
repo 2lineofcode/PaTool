@@ -106,14 +106,16 @@ FFmate terintegrasi pada halaman Compress dan context menu video di Files. Kiyo 
 ## Operasional dan data
 
 - `make up`: build dan jalankan semua service; `make up SERVICE=patool` untuk rebuild dashboard saja.
+- `make list` menampilkan semua service Compose yang tersedia, termasuk service dalam profil opsional.
+- `make exec SERVICE=kiyo-worker` membuka shell di container aktif. Gunakan `ARGS` untuk menjalankan perintah langsung, misalnya `make exec SERVICE=kiyo-worker ARGS='ls /weights'`.
 - `make build`, `make ps`, `make logs SERVICE=whisper`, `make restart SERVICE=patool`.
 - `make down`: hentikan/hapus container dan network stack, **tetap simpan data/volume**. Tidak memakai `down -v`.
-- `make test`: validasi Compose, build dan tes frontend, tes Go dan vet. `make test-deploy`: validasi Compose saja.
+- `make test` mencakup tes deployment, build dan tes frontend, tes Go, dan vet. `make test-deploy` memeriksa konfigurasi Compose dan alur deployment.
 - Semua command menerima `ENV_FILE=/path/to/.env`.
 
 Instalasi baru menyimpan media di `.appdata/downloads`, cache Whisper di `.appdata/whisper-cache`, workspace dan model Kiyo di `.appdata/kiyo` dan `.appdata/kiyo-weights`, serta model Hy-MT2 di `.appdata/hy-mt2`. Backup `.appdata`, `.env`, dan folder yang diatur terpisah. Volume Docker menyimpan profil Chromium dan database FFmate.
 
-Untuk memperbarui instalasi LibreTranslate, jalankan `make translate-model`, lalu `make up SERVICE=subtitles` dan `make up SERVICE=patool`. Model lama tetap tersimpan. Unduhan Hy-MT2 sekitar 4,62 GB dan diverifikasi dengan SHA-256.
+`make prepare` sudah mengunduh Hy-MT2. Jika hanya perlu mengunduh Hy-MT2 saat migrasi dari LibreTranslate, jalankan `make appdata && sh deploy/models/translate.sh`, lalu `make up SERVICE="translate subtitles patool"`. Model lama tetap tersimpan. Unduhan Hy-MT2 sekitar 4,62 GB dan diverifikasi dengan SHA-256.
 
 Migrasi dari Compose terpisah membutuhkan container lama dihentikan/dihapus terlebih dahulu agar tidak berbenturan port. Hapus **container saja**, bukan volume atau direktori data. Compose lama di `/home/fulabs/apps/whisper-asr`; jangan menjalankannya bersamaan dengan stack baru.
 
@@ -189,15 +191,15 @@ Satu job worker aktif. Setiap job menjalankan argv CLI tetap melalui subprocess 
 
 Job dan log Kiyo disimpan sementara pada `KIYO_DATA_DIR/patool-kiyo`. Patool mengarsipkan job terminal dan log lengkap ke SQLite, lalu menghapus catatan dan log job dari worker tanpa menghapus hasil video. Job aktif tetap berjalan saat Patool direstart; restart worker memutus proses, dan history menandainya error saat startup berikutnya. Status akhir disimpan meski log gagal diambil. Log yang gagal diarsipkan, termasuk yang melebihi 64 MiB, tetap berada di worker. API Patool: `GET /api/kiyo`, `POST /api/kiyo` (`path`, `model`, `sensitivity`, `max1080`, `skipCheck`), `POST /api/kiyo/{id}/cancel`, dengan cross-origin protection untuk mutasi. Tes worker memakai executable fixture yang tidak menjalankan GPU; tes API proxy dan router memakai `go test -race ./...`.
 
-CLI sekali jalan tetap tersedia sebagai service `kiyo` pada profile `tools`:
+Untuk membuka shell di worker yang aktif, jalankan `make exec SERVICE=kiyo-worker`. Untuk bantuan CLI Kukkiri atau pemeriksaan GPU dan model, jalankan service sekali jalan `kiyo` dari profil `tools`.
 
 ```sh
-make kiyo           # help
-make kiyo-check     # cek driver, GPU, FFmpeg dan model
+docker compose --env-file .env -f deploy/compose.yaml run --build --rm --no-deps kiyo --help
+docker compose --env-file .env -f deploy/compose.yaml run --build --rm --no-deps kiyo check
 make logs SERVICE=kiyo-worker
 ```
 
-Jalankan `make prepare` untuk menyiapkan image, model, dan izin sebelum memulai instalasi baru. `make up` menjalankan worker, dan service CLI `kiyo` tersedia lewat `make kiyo`. Model LTX memerlukan sekitar 15 GB unduhan pertama.
+Jalankan `make prepare` untuk menyiapkan image, model, dan izin sebelum memulai instalasi baru. `make up` menjalankan worker. Model LTX memerlukan sekitar 15 GB unduhan pertama.
 
 ## Build aplikasi
 
@@ -272,7 +274,7 @@ Aktifkan dengan `make up SERVICE=restore-worker`. Worker ini memakai image sendi
 - **Foto · CodeFormer** menerima JPG, PNG, dan WebP serta menghasilkan PNG pada resolusi asli. Panel menyediakan pembanding foto dan pengaturan Fidelity. Bobot diunduh saat dibutuhkan dan disimpan di `RESTORE_WEIGHTS_DIR/codeformer`. [Lisensi upstream CodeFormer](https://github.com/sczhou/CodeFormer/blob/b33cc7d639d6545bfcccc7e0bc6ae51f24e79c2b/LICENSE) membatasi penggunaan untuk tujuan nonkomersial.
 
 - **Matikan atau restart Restore** dengan `docker compose --env-file .env -f deploy/compose.yaml --profile restore stop restore-worker` atau `make restart SERVICE=restore-worker`. Tunggu job di worker yang dituju selesai sebelum stop, recreate, atau restart.
-- **Giliran GPU** dipakai bersama Kiyo dan Restore, termasuk `make kiyo`. Setiap worker memproses antreannya sesuai urutan submit dan otomatis memulai satu job saat slot GPU kosong. Job yang masih menunggu tetap tercatat saat workernya direstart.
+- **Giliran GPU** dipakai bersama Kiyo dan Restore, termasuk service CLI `kiyo`. Setiap worker memproses antreannya sesuai urutan submit dan otomatis memulai satu job saat slot GPU kosong. Job yang masih menunggu tetap tercatat saat workernya direstart.
 
 ## Mengganti layanan lain
 

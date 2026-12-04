@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
-import { HugeiconsIcon } from '@hugeicons/react'
-import { GpuIcon } from '@hugeicons/core-free-icons'
 import { downloadBytes } from '@/lib/downloads'
 
-type Metrics = { networkDownloadBps: number | null; networkUploadBps: number | null; networkInterface?: string; vramUsedMiB: number | null; vramTotalMiB: number | null; cpu: number | null; gpu: number | null; gpuName?: string; ram: number | null; disk: number | null }
+type Metrics = { networkDownloadBps: number | null; networkUploadBps: number | null; networkInterface?: string; vramUsedMiB: number | null; vramTotalMiB: number | null; cpu: number | null; gpu: number | null; ram: number | null; disk: number | null }
 const labels = [ ['cpu', 'CPU'], ['gpu', 'GPU'], ['vramUsedMiB', 'VRAM'], ['ram', 'RAM'], ['disk', 'Disk /'] ] as const
 
 export function ServerFooter() {
@@ -27,10 +25,6 @@ export function ServerFooter() {
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [])
   return <footer className="server-footer" aria-label="Penggunaan resource server">
-    {metrics?.gpuName && <span className="server-footer-gpu" title={metrics.gpuName}>
-      <HugeiconsIcon icon={GpuIcon} size={16} aria-hidden="true" />
-      <span>{metrics.gpuName}</span>
-    </span>}
     <dl>{labels.map(([key, label]) => {
       const value = metrics?.[key]
       const total = metrics?.vramTotalMiB

@@ -58,6 +58,44 @@ func TestFilesBrowseDownloadAndBoundary(t *testing.T) {
 	}
 }
 
+func TestFilesFolderCompletion(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "Video")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	outputs := []string{"movie.mp4", "movie-ltx.mp4", "movie-ltx-compress-gpu-av1.mkv", "movie-ltx-compress-gpu-h265-sub-id.srt"}
+	for _, name := range append(outputs, "other-ltx-compress-gpu-h265.mp4", "other-sub-id.srt") {
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertComplete := func(query string, want bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		filesHandler(root, "list")(w, httptest.NewRequest("GET", "/api/files?path=."+query, nil))
+		var entries []fileEntry
+		if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != 200 || len(entries) != 1 || entries[0].Name != "Video" || entries[0].Complete != want {
+			t.Fatalf("query %q: want Complete=%t, got %d %v", query, want, w.Code, entries)
+		}
+	}
+	assertComplete("", true)
+	assertComplete("&search=video", true)
+	for _, name := range outputs {
+		path := filepath.Join(folder, name)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		assertComplete("", false)
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestVideoStreamRangeAndBoundary(t *testing.T) {
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "sample.mp4"), []byte("0123456789"), 0600)

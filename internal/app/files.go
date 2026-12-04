@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,60 @@ type fileEntry struct {
 	Directory bool      `json:"directory"`
 	Size      int64     `json:"size"`
 	Modified  time.Time `json:"modified"`
+	Complete  bool      `json:"complete,omitempty"`
+}
+
+func describeFile(root *os.Root, path string, info fs.FileInfo) fileEntry {
+	return fileEntry{
+		Name: info.Name(), Directory: info.IsDir(), Size: info.Size(), Modified: info.ModTime(),
+		Complete: info.IsDir() && folderComplete(root.FS(), path),
+	}
+}
+
+func folderComplete(root fs.FS, path string) bool {
+	entries, err := fs.ReadDir(root, path)
+	if err != nil {
+		return false
+	}
+	mp4s := make(map[string]bool)
+	var ltx, compressed, subtitles []string
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if !entry.Type().IsRegular() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		ext := filepath.Ext(name)
+		if ext == ".mp4" {
+			mp4s[name] = true
+			if base, ok := strings.CutSuffix(name, "-ltx.mp4"); ok {
+				ltx = append(ltx, base)
+			}
+		}
+		if (ext == ".mp4" || ext == ".mkv") && strings.Contains(name, "-ltx-compress-") {
+			compressed = append(compressed, strings.TrimSuffix(name, ext))
+		}
+		if ext == ".srt" && strings.Contains(name, "-sub-") {
+			subtitles = append(subtitles, strings.TrimSuffix(name, ext))
+		}
+	}
+	for _, base := range ltx {
+		if base == "" || !mp4s[base+".mp4"] {
+			continue
+		}
+		prefix := base + "-"
+		hasCompressed := slices.ContainsFunc(compressed, func(name string) bool {
+			tail, ok := strings.CutPrefix(name, prefix+"ltx-compress-")
+			return ok && tail != ""
+		})
+		hasSubtitle := slices.ContainsFunc(subtitles, func(name string) bool {
+			marker := strings.LastIndex(name, "-sub-")
+			return strings.HasPrefix(name, prefix) && marker >= len(base) && marker+len("-sub-") < len(name)
+		})
+		if hasCompressed && hasSubtitle {
+			return true
+		}
+	}
+	return false
 }
 
 func validFilePath(path string) bool {
@@ -109,7 +164,7 @@ func searchFiles(ctx context.Context, root *os.Root, folder, query string) ([]se
 		if len(result) >= 1000 {
 			return fmt.Errorf("Hasil lebih dari 1000 item. Persempit pencarian.")
 		}
-		result = append(result, searchEntry{fileEntry{entry.Name(), info.IsDir(), info.Size(), info.ModTime()}, name})
+		result = append(result, searchEntry{describeFile(root, name, info), name})
 		return nil
 	})
 	return result, err
@@ -219,7 +274,7 @@ func filesHandler(directory string, mode string) http.HandlerFunc {
 			if !info.IsDir() && !info.Mode().IsRegular() {
 				continue
 			}
-			result = append(result, fileEntry{entry.Name(), info.IsDir(), info.Size(), info.ModTime()})
+			result = append(result, describeFile(root, filepath.Join(path, entry.Name()), info))
 		}
 		sort.Slice(result, func(i, j int) bool {
 			if result[i].Directory != result[j].Directory {

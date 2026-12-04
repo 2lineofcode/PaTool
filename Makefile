@@ -1,35 +1,36 @@
 ENV_FILE ?= .env
 DOCKER ?= docker
 COMPOSE = $(DOCKER) compose --env-file "$(ENV_FILE)" -f deploy/compose.yaml
-ARGS ?= --help
+ARGS ?= sh
 SERVICE ?=
 .DEFAULT_GOAL := help
 
-.PHONY: prepare translate-model help config appdata build up down restart logs ps test test-deploy kiyo kiyo-check
+.PHONY: help config appdata prepare build up down restart logs list ps exec test test-deploy
 help:
-	@echo 'make prepare   Download seluruh image + model, tanpa menyalakan layanan'
-	@echo 'make translate-model  Download model terjemahan Hy-MT2 saja'
-	@echo 'make up        Build dan jalankan seluruh stack'
-	@echo 'make down      Stop stack; data dan volume tetap disimpan'
-	@echo 'make restart   Restart seluruh stack (SERVICE=patool untuk satu service)'
-	@echo 'make build     Build image custom'
-	@echo 'make ps        Status container'
-	@echo 'make logs      Follow logs (SERVICE=whisper untuk satu service)'
-	@echo 'make config    Validasi konfigurasi tanpa menampilkan secret'
-	@echo 'make test      Build frontend, tes frontend dan Go'
-	@echo 'make kiyo      Jalankan Kukkiri CLI (ARGS=--help secara default)'
-	@echo 'make kiyo-check Periksa GPU, model, dan runtime Kiyo/LTX'
+	@printf '%s\n' \
+		'make config       Validasi konfigurasi tanpa menampilkan secret' \
+		'make prepare      Siapkan image dan model tanpa menyalakan layanan' \
+		'make build        Build image custom' \
+		'make up           Build dan jalankan stack' \
+		'make down         Hentikan stack dan simpan data serta volume' \
+		'make restart      Restart stack (SERVICE=patool untuk satu layanan)' \
+		'make list         Lihat semua layanan yang tersedia, termasuk yang opsional' \
+		'make ps           Lihat status container' \
+		'make logs         Ikuti log (SERVICE=whisper untuk satu layanan)' \
+		'make exec SERVICE=kiyo-worker  Buka shell di container aktif (default ARGS=sh)' \
+		'make test-deploy  Tes konfigurasi dan alur deployment' \
+		'make test         Jalankan tes deployment, frontend, dan Go'
 
 config:
 	$(COMPOSE) config --quiet
+
 appdata:
-	mkdir -p -m 700 .appdata .appdata/job-logs .appdata/downloads
-	mkdir -p -m 700 .appdata/whisper-cache .appdata/kiyo .appdata/kiyo-weights
-	mkdir -p -m 700 .appdata/restore .appdata/restore-weights .appdata/video-gpu
-	mkdir -p -m 700 .appdata/hy-mt2
-translate-model: appdata
+	mkdir -p -m 700 .appdata .appdata/job-logs .appdata/downloads \
+		.appdata/whisper-cache .appdata/kiyo .appdata/kiyo-weights \
+		.appdata/restore .appdata/restore-weights .appdata/video-gpu .appdata/hy-mt2
+
+prepare: config appdata
 	sh deploy/models/translate.sh
-prepare: config translate-model
 	$(COMPOSE) --profile tools pull --ignore-buildable
 	$(COMPOSE) --profile tools build --pull
 	$(COMPOSE) run --rm --no-deps -T --entrypoint /app/.venv/bin/python whisper - < deploy/models/whisper.py
@@ -55,14 +56,18 @@ restart:
 	$(COMPOSE) restart $(SERVICE)
 logs:
 	$(COMPOSE) logs --tail=100 -f $(SERVICE)
+list:
+	@$(COMPOSE) --profile '*' config --services
 ps:
 	$(COMPOSE) ps
 
-kiyo: appdata
-	$(COMPOSE) run --build --rm --no-deps kiyo $(ARGS)
-
-kiyo-check: appdata
-	$(COMPOSE) run --build --rm --no-deps kiyo check
+exec:
+ifeq ($(words $(SERVICE)),1)
+	@$(COMPOSE) exec "$(strip $(SERVICE))" $(ARGS)
+else
+	@printf '%s\n' 'Pilih satu service, misalnya make exec SERVICE=kiyo-worker. Lihat daftar dengan make list.' >&2
+	@exit 2
+endif
 
 test-deploy:
 	python3 deploy/tests/check_compose.py

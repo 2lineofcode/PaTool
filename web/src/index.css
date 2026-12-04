@@ -160,9 +160,6 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .home-job > svg { flex-shrink: 0; color: var(--muted-foreground); }
 
 .server-footer { bottom: 0; margin-top: auto; padding-block: 8px; min-height: 36px; display: flex; align-items: center; justify-content: flex-end; gap: 16px; border-top: 1px solid var(--border); }
-.server-footer-gpu { display: flex; align-items: center; gap: 6px; margin-right: auto; min-width: 0; color: var(--foreground); font-size: 12px; }
-.server-footer-gpu > svg { flex-shrink: 0; color: var(--muted-foreground); }
-.server-footer-gpu > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .server-footer dl { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 16px; margin: 0; }
 .server-footer dl > div { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
 .server-footer dt { color: var(--muted-foreground); }
@@ -270,11 +267,12 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .file-column-items:has(+ .files-empty-state), .file-column-items:has(+ .file-column-message) { flex: 0; padding: 0; }
 .file-column .file-item { display: block; min-height: 32px; padding: 6px 8px; border: 0; }
 .file-column .file-primary { gap: 8px; }
-.file-column .file-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-column .file-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-column-measuring :is(.file-column-heading, .file-primary) { width: max-content; }
 .file-column .file-meta { display: none; }
 .file-column .file-item[data-open-folder] { background: var(--secondary); color: var(--foreground); font-weight: 500; }
-.file-column-chevron { flex-shrink: 0; margin-left: auto; color: var(--muted-foreground); }
+.file-column-chevron { flex-shrink: 0; color: var(--muted-foreground); }
+.file-complete { flex-shrink: 0; color: light-dark(var(--color-green-700), var(--color-green-400)); }
 .file-column-message { margin: 8px; color: var(--muted-foreground); font-size: 13px; }
 .upload-complete { color: var(--muted-foreground); font-size: 13px; margin-bottom: 8px; }
 :root { --video-surface: #000; }

@@ -44,7 +44,8 @@ func frontendHandler(dist fs.FS, gpuName string) http.Handler {
 		return files
 	}
 	title := "<title>Patool — " + html.EscapeString(name) + "</title>"
-	index = bytes.Replace(index, []byte(defaultTitle), []byte(title), 1)
+	gpuMeta := `<meta name="patool-gpu" content="` + html.EscapeString(gpuName) + `">`
+	index = bytes.Replace(index, []byte(defaultTitle), []byte(title+"\n    "+gpuMeta), 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))

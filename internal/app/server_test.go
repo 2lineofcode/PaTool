@@ -28,19 +28,23 @@ func TestServerFrontendHealthAndMutationProtection(t *testing.T) {
 	}
 }
 
-func TestFrontendGPUTitle(t *testing.T) {
+func TestFrontendGPUInfo(t *testing.T) {
 	dist := fstest.MapFS{"index.html": {Data: []byte("<title>Patool</title>")}}
-	for _, test := range []struct{ gpu, title string }{
-		{"NVIDIA RTX PRO 4000 Blackwell", "Patool — RTX PRO 4000"},
-		{"NVIDIA GeForce RTX 4070 SUPER", "Patool — RTX 4070 Super"},
-		{"NVIDIA H200", "Patool — H200"},
-		{"NVIDIA Test <GPU>", "Patool — Test &lt;GPU&gt;"},
-		{"", "Patool"},
+	for _, test := range []struct{ gpu, title, meta string }{
+		{"NVIDIA RTX PRO 4000 Blackwell", "Patool — RTX PRO 4000", "NVIDIA RTX PRO 4000 Blackwell"},
+		{"NVIDIA GeForce RTX 4070 SUPER", "Patool — RTX 4070 Super", "NVIDIA GeForce RTX 4070 SUPER"},
+		{"NVIDIA H200", "Patool — H200", "NVIDIA H200"},
+		{`NVIDIA "Test" <GPU>`, "Patool — &#34;Test&#34; &lt;GPU&gt;", "NVIDIA &#34;Test&#34; &lt;GPU&gt;"},
+		{"", "Patool", ""},
 	} {
 		handler := frontendHandler(dist, test.gpu)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/?folder=Zample", nil))
-		if want := "<title>" + test.title + "</title>"; response.Code != http.StatusOK || response.Body.String() != want {
+		want := "<title>" + test.title + "</title>"
+		if test.meta != "" {
+			want += "\n    " + `<meta name="patool-gpu" content="` + test.meta + `">`
+		}
+		if response.Code != http.StatusOK || response.Body.String() != want {
 			t.Errorf("GPU %q: got %d %q, want 200 %q", test.gpu, response.Code, response.Body.String(), want)
 		}
 	}

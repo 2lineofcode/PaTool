@@ -2,9 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, GpuIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { ServerFooter } from '@/components/server-footer'
 import { SettingsPanel } from '@/components/settings-panel'
 import { KiyoPanel } from '@/components/kiyo-panel'
@@ -37,7 +38,8 @@ const navigation = [
 
 
 export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
- const [loggingOut, setLoggingOut] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [terminalHost, setTerminalHost] = useState<HTMLDivElement | null>(null)
   const attachTerminal = useCallback((slot: HTMLDivElement | null) => {
@@ -108,6 +110,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
     return () => { mounted.current = false; controller.abort(); clearInterval(timer) }
   }, [refresh])
   const all = data?.services ?? []
+  const gpuName = document.querySelector<HTMLMetaElement>('meta[name="patool-gpu"]')?.content
   const kiyo = all.find(service => service.id === 'kiyo')
   const selected = page === 'log' ? { name: 'Lihat log' } : page === 'settings' ? settings : navigation.find(item => item.id === page)!
   function status(id?: string) {
@@ -147,41 +150,49 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
       <div className="workspace-body">
         <header className="topbar">
           <div className="page-title"><a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span><h1>{selected.name}</h1></div>
-          <div className="flex items-center gap-1">
-            <Dialog.Root open={terminalOpen} onOpenChange={setTerminalOpen}>
-              <Dialog.Trigger asChild>
-                <Button variant="outline" size="icon-lg" aria-label="Terminal" title="Terminal"><HugeiconsIcon icon={TerminalIcon} size={18} aria-hidden="true" /></Button>
-              </Dialog.Trigger>
-              <Dialog.Portal>
-                <Dialog.Overlay className="file-dialog-overlay" />
-                <Dialog.Content className="fixed inset-y-0 right-0 z-[81] flex w-[min(56rem,90vw)] flex-col gap-4 border-l border-border bg-background p-5 shadow-xl" aria-describedby={undefined} onEscapeKeyDown={event => {
-                  if (event.target instanceof HTMLElement && event.target.closest('.xterm')) event.preventDefault()
-                }}>
-                  <div className="flex items-center justify-between">
-                    <Dialog.Title className="font-semibold">Terminal server</Dialog.Title>
-                    <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Tutup terminal"><HugeiconsIcon icon={Cancel01Icon} size={18} aria-hidden="true" /></Button></Dialog.Close>
-                  </div>
-                  <div className="contents" ref={attachTerminal} />
-                </Dialog.Content>
-              </Dialog.Portal>
-              {terminalHost && createPortal(
-                <Suspense fallback={<p role="status">Memuat terminal…</p>}><HostTerminal open={terminalOpen} /></Suspense>,
-                terminalHost,
-              )}
-            </Dialog.Root>
-            <Button variant="outline" size="icon-lg" aria-label="Keluar" title="Keluar" disabled={loggingOut} onClick={async () => {
-              setLoggingOut(true)
-              try {
-                await onLogout()
-              } catch (e) {
-                setError(e instanceof Error ? e.message : 'Logout gagal.')
-              } finally {
-                setLoggingOut(false)
-              }
-            }}>
-              <HugeiconsIcon icon={Logout01Icon} size={18} aria-hidden="true" />
-            </Button>
+          <div className="flex items-center gap-3">
+            {gpuName && <Badge variant="outline" title={gpuName}><HugeiconsIcon icon={GpuIcon} aria-hidden="true" />{gpuName}</Badge>}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button ref={menuTrigger} variant="outline" size="icon-lg" aria-label="Aksi lainnya" title="Aksi lainnya"><HugeiconsIcon icon={MoreVerticalIcon} size={18} aria-hidden="true" /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (terminalOpen) event.preventDefault() }}>
+                <DropdownMenuItem onSelect={() => setTerminalOpen(true)}><HugeiconsIcon icon={TerminalIcon} aria-hidden="true" />Terminal</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" disabled={loggingOut} onSelect={async () => {
+                  setLoggingOut(true)
+                  try {
+                    await onLogout()
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'Logout gagal.')
+                  } finally {
+                    setLoggingOut(false)
+                  }
+                }}><HugeiconsIcon icon={Logout01Icon} aria-hidden="true" />Logout</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
+          <Dialog.Root open={terminalOpen} onOpenChange={setTerminalOpen}>
+            <Dialog.Portal>
+              <Dialog.Overlay className="file-dialog-overlay" />
+              <Dialog.Content className="fixed inset-y-0 right-0 z-[81] flex w-[min(56rem,90vw)] flex-col gap-4 border-l border-border bg-background p-5 shadow-xl" aria-describedby={undefined} onCloseAutoFocus={event => {
+                event.preventDefault()
+                menuTrigger.current?.focus()
+              }} onEscapeKeyDown={event => {
+                if (event.target instanceof HTMLElement && event.target.closest('.xterm')) event.preventDefault()
+              }}>
+                <div className="flex items-center justify-between">
+                  <Dialog.Title className="font-semibold">Terminal server</Dialog.Title>
+                  <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Tutup terminal"><HugeiconsIcon icon={Cancel01Icon} size={18} aria-hidden="true" /></Button></Dialog.Close>
+                </div>
+                <div className="contents" ref={attachTerminal} />
+              </Dialog.Content>
+            </Dialog.Portal>
+            {terminalHost && createPortal(
+              <Suspense fallback={<p role="status">Memuat terminal…</p>}><HostTerminal open={terminalOpen} /></Suspense>,
+              terminalHost,
+            )}
+          </Dialog.Root>
         </header>
         <main ref={main} tabIndex={-1} aria-label={selected.name}>
           {error && <div className="error" role="alert"><HugeiconsIcon icon={CancelCircleIcon} size={18} /><span>{error}</span><Button variant="ghost" onClick={() => void refresh()} disabled={refreshing}>Coba lagi</Button></div>}

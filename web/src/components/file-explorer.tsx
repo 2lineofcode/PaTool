@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent, Po
 import { ContextMenu, Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
-import { FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
+import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
 import { navigate } from '@/lib/navigation'
 import { Button } from '@/components/ui/button'
 import { isSubtitleMedia } from '@/lib/subtitle-jobs'
@@ -31,7 +31,7 @@ const fileIcons = {
   other: File01Icon,
 }
 
-type Entry = { name: string; directory: boolean; size: number; modified: string }
+type Entry = { name: string; directory: boolean; size: number; modified: string; complete?: boolean }
 type Item = Entry & { path: string }
 type ActionResult = { completed: string[]; failed: Record<string, string> }
 type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux'
@@ -574,6 +574,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
             {expand}
             <HugeiconsIcon icon={fileIcons[kind]} className="file-type-icon" data-kind={kind} size={view === 'grid' ? 36 : columns ? 16 : 20} aria-hidden="true" />
             <span className="file-label" title={item.name}>{item.name}{search.trim() && <small className="file-result-path">{item.path}</small>}</span>
+            {item.complete && <span className="file-complete" title="Complete" role="img" aria-label="Complete"><HugeiconsIcon icon={CheckmarkCircle02Icon} size={14} aria-hidden="true" /></span>}
             {columnFolder && <HugeiconsIcon icon={ArrowRight01Icon} className="file-column-chevron" size={14} />}
           </div>
           <span className="file-meta file-size">{item.directory ? 'Folder' : size(item.size)}</span>
