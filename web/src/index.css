@@ -256,7 +256,8 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 
 .file-explorer { height: calc(100svh - 160px); min-height: 320px; display: flex; flex-direction: column; }
 .files-toolbar, .file-selection-bar, .file-list-heading { flex-shrink: 0; }
-.file-context-area { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.file-context-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.file-selection-box { position: absolute; z-index: 2; pointer-events: none; border: 1px solid var(--ring); background: color-mix(in srgb, var(--ring) 18%, transparent); }
 .file-items { flex: 1; min-height: 0; overflow-y: auto; }
 .view-grid { align-content: start; }
 .view-columns { display: flex; overflow: auto hidden; border: 1px solid var(--border); border-radius: 8px; }

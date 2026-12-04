@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent } from 'react'
+import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent, PointerEvent } from 'react'
 import { ContextMenu, Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
@@ -43,6 +43,8 @@ const currentFolder = () => {
 const query = (path: string) => new URLSearchParams({ path: path || '.' }).toString()
 const folderLabel = (path: string) => path ? `Downloads/${path}` : 'Downloads'
 const fileRows = (scope?: Element | null) => Array.from(scope?.querySelectorAll<HTMLElement>('[data-file-item]') ?? [])
+type Point = { x: number; y: number }
+type Marquee = { pointer: number; start: Point; end: Point; initial: string[]; additive: boolean; moved: boolean }
 function dropFolder(target: EventTarget | null) {
   return target instanceof Element ? target.closest<HTMLElement>('[data-drop-folder]')?.dataset.dropFolder : undefined
 }
@@ -208,6 +210,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const [selected, setSelected] = useState<string[]>([])
+  const [selectionBox, setSelectionBox] = useState<CSSProperties>()
+  const marquee = useRef<Marquee | null>(null)
   const [cutPaths, setCutPaths] = useState<string[]>([])
   const [dragPaths, setDragPaths] = useState<string[]>([])
   const [dropTarget, setDropTarget] = useState<string>()
@@ -321,6 +325,59 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     setSelected(current => selectFiles(current, item.path, visible, anchor.current, event.ctrlKey || event.metaKey, event.shiftKey))
     if (!event.shiftKey) anchor.current = item.path
   }
+  function startMarquee(event: PointerEvent<HTMLDivElement>) {
+    const pane = container.current
+    if (busy || modal || marquee.current || event.defaultPrevented || event.pointerType !== 'mouse' || event.button !== 0 ||
+      !(event.target instanceof Element) || !pane?.contains(event.target) ||
+      event.target.closest('[data-file-item], button, input, a, .file-column-heading, .file-column-resize')) return
+    const bounds = pane.getBoundingClientRect()
+    if (event.clientX >= bounds.left + pane.clientLeft + pane.clientWidth ||
+      event.clientY >= bounds.top + pane.clientTop + pane.clientHeight) return
+    const point = { x: event.clientX, y: event.clientY }
+    marquee.current = { pointer: event.pointerId, start: point, end: point, initial: selected, additive: event.ctrlKey || event.metaKey, moved: false }
+    event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  function updateMarquee(event?: PointerEvent<HTMLDivElement>) {
+    const drag = marquee.current
+    const pane = container.current
+    const area = fileArea.current
+    if (!drag || !pane || !area) return
+    if (event) {
+      if (event.pointerId !== drag.pointer) return
+      drag.end = { x: event.clientX, y: event.clientY }
+    }
+    if (!drag.moved && Math.hypot(drag.start.x - drag.end.x, drag.start.y - drag.end.y) < 4) return
+    drag.moved = true
+    const bounds = pane.getBoundingClientRect()
+    const areaBounds = area.getBoundingClientRect()
+    const paneLeft = bounds.left + pane.clientLeft
+    const paneTop = bounds.top + pane.clientTop
+    const clipX = (x: number) => Math.max(paneLeft, Math.min(x, paneLeft + pane.clientWidth))
+    const clipY = (y: number) => Math.max(paneTop, Math.min(y, paneTop + pane.clientHeight))
+    const left = clipX(Math.min(drag.start.x, drag.end.x))
+    const right = clipX(Math.max(drag.start.x, drag.end.x))
+    const top = clipY(Math.min(drag.start.y, drag.end.y))
+    const bottom = clipY(Math.max(drag.start.y, drag.end.y))
+    setSelectionBox({ left: left - areaBounds.left, top: top - areaBounds.top, width: right - left, height: bottom - top })
+    const hits = fileRows(pane).filter(row => {
+      const rect = row.getBoundingClientRect()
+      const column = row.closest('.file-column-items')?.getBoundingClientRect()
+      return Math.min(rect.right, right, column?.right ?? right) > Math.max(rect.left, left, column?.left ?? left) &&
+        Math.min(rect.bottom, bottom, column?.bottom ?? bottom) > Math.max(rect.top, top, column?.top ?? top)
+    }).map(row => row.dataset.fileItem!)
+    setSelected(drag.additive ? [...new Set([...drag.initial, ...hits])] : hits)
+    return hits
+  }
+  function endMarquee(cancelled: boolean) {
+    const drag = marquee.current
+    if (!drag) return
+    marquee.current = null
+    setSelectionBox(undefined)
+    if (cancelled && drag.moved) setSelected(drag.initial)
+    if (fileArea.current?.hasPointerCapture(drag.pointer)) fileArea.current.releasePointerCapture(drag.pointer)
+  }
   function showModal(value: 'info' | 'media-info' | 'rename' | 'delete' | 'mkdir') {
     if (busy) return
     setActionError(''); setName(value === 'mkdir' ? '' : chosen[0]?.name ?? ''); setModal(value)
@@ -411,6 +468,11 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   }
   function navigateFiles(event: KeyboardEvent<HTMLDivElement>) {
     const { key, target, currentTarget } = event
+    if (key === 'Escape' && marquee.current) {
+      event.preventDefault()
+      endMarquee(true)
+      return
+    }
     if (event.defaultPrevented || modal || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing ||
       !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) || !(target instanceof HTMLElement) ||
       !currentTarget.contains(target)) return
@@ -657,7 +719,15 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     {statusMessage && <p className="upload-complete" role="status">{statusMessage}</p>}
     {(error || (!modal && actionError)) && <div className="error" role="alert"><span>{error || actionError}</span><Button variant="ghost" onClick={() => setRevision(value => value + 1)}>Refresh</Button></div>}
     <ContextMenu.Root>
-      <ContextMenu.Trigger asChild><div ref={fileArea} className="file-context-area" tabIndex={0} aria-label="Area file" onKeyDown={navigateFiles}>
+      <ContextMenu.Trigger asChild><div ref={fileArea} className="file-context-area" tabIndex={0} aria-label="Area file" onKeyDown={navigateFiles}
+        onPointerDown={startMarquee} onPointerMove={updateMarquee} onScrollCapture={() => { if (marquee.current?.moved) updateMarquee() }}
+        onPointerUp={event => {
+          if (marquee.current?.pointer !== event.pointerId) return
+          const hits = updateMarquee(event)
+          if (hits) anchor.current = hits.at(-1) ?? ''
+          endMarquee(false)
+        }}
+        onLostPointerCapture={event => { if (marquee.current?.pointer === event.pointerId) endMarquee(true) }}>
     {columns ? <div ref={container} className="file-items view-columns">
       {['Downloads', ...parts].map((label, index) => {
         const path = parts.slice(0, index).join('/')
@@ -679,6 +749,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {filtered.map(item => view === 'tree' && !search.trim() ? <TreeNode key={item.path} item={item} depth={0} render={renderItem} search={search} filter={filter} revision={listingRevision} /> : renderItem(item))}
       </div>
     </>}
+      {selectionBox && <div className="file-selection-box" style={selectionBox} aria-hidden="true" />}
       </div></ContextMenu.Trigger>
       <ContextMenu.Portal><ContextMenu.Content className="file-context" collisionPadding={8}>
         <ContextMenu.Label className="file-context-label">{folderLabel(folder)}</ContextMenu.Label>
