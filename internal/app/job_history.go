@@ -32,6 +32,10 @@ func (h *jobHistory) init() error {
 		CREATE TABLE IF NOT EXISTS job_events (
 			engine TEXT NOT NULL, id TEXT NOT NULL, action TEXT NOT NULL,
 			at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS job_events_lookup ON job_events(engine, id, action, at);
+		CREATE TABLE IF NOT EXISTS downloads_history (
+			day TEXT PRIMARY KEY NOT NULL, bytes INTEGER NOT NULL, sampled_at INTEGER NOT NULL
 		);`); err != nil {
 		return err
 	}
@@ -163,7 +167,8 @@ func (h *jobHistory) list(engine string) ([]json.RawMessage, error) {
 
 func (h *jobHistory) activeHandler(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.db.QueryContext(r.Context(), `SELECT engine, COUNT(*),
-		SUM(CASE WHEN status IN ('uploading','processing','running','RUNNING','PRE_PROCESSING','POST_PROCESSING') THEN 1 ELSE 0 END)
+		COUNT(*) FILTER (WHERE status IN ('uploading','processing','running','cancelling','RUNNING','PRE_PROCESSING','POST_PROCESSING')),
+		COUNT(*) FILTER (WHERE status IN ('queued','QUEUED'))
 		FROM jobs
 		WHERE hidden=0 AND (
 			(engine='subtitle' AND status IN ('queued','uploading','processing')) OR
@@ -178,12 +183,13 @@ func (h *jobHistory) activeHandler(w http.ResponseWriter, r *http.Request) {
 	type activity struct {
 		Active  int `json:"active"`
 		Running int `json:"running"`
+		Queued  int `json:"queued"`
 	}
 	counts := map[string]activity{}
 	for rows.Next() {
 		var engine string
 		var count activity
-		if err := rows.Scan(&engine, &count.Active, &count.Running); err != nil {
+		if err := rows.Scan(&engine, &count.Active, &count.Running, &count.Queued); err != nil {
 			http.Error(w, "Status job tidak bisa dibaca.", http.StatusServiceUnavailable)
 			return
 		}
@@ -196,6 +202,66 @@ func (h *jobHistory) activeHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(counts)
+}
+
+type dailyJobCounts struct {
+	Date      string `json:"date"`
+	Completed int    `json:"completed"`
+	Failed    int    `json:"failed"`
+}
+
+var dashboardLocation = time.FixedZone("WIB", 7*60*60)
+
+func (h *jobHistory) jobTrend(ctx context.Context, now time.Time) ([]dailyJobCounts, error) {
+	const days = 30
+	local := now.In(dashboardLocation)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+	start := today.AddDate(0, 0, 1-days)
+	trend := make([]dailyJobCounts, days)
+	for i := range trend {
+		trend[i].Date = start.AddDate(0, 0, i).Format(time.DateOnly)
+	}
+	rows, err := h.db.QueryContext(ctx, `WITH terminal_jobs AS (
+		SELECT status, COALESCE(end_time, (
+			SELECT unixepoch(MAX(at))*1000 FROM job_events WHERE engine=jobs.engine AND id=jobs.id AND action=jobs.status
+		)) AS finished
+		FROM jobs WHERE hidden=0 AND status IN ('done','DONE_SUCCESSFUL','error','DONE_ERROR')
+	)
+	SELECT (finished - ?)/86400000 AS day, COUNT(*) FILTER (WHERE status IN ('done','DONE_SUCCESSFUL')),
+		COUNT(*) FILTER (WHERE status IN ('error','DONE_ERROR'))
+	FROM terminal_jobs WHERE finished >= ? AND finished < ? GROUP BY day`, start.UnixMilli(), start.UnixMilli(), today.AddDate(0, 0, 1).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var day, completed, failed int
+		if err := rows.Scan(&day, &completed, &failed); err != nil {
+			return nil, err
+		}
+		trend[day].Completed, trend[day].Failed = completed, failed
+	}
+	return trend, rows.Err()
+}
+
+func (h *jobHistory) todayHandler(w http.ResponseWriter, r *http.Request) {
+	trend, err := h.jobTrend(r.Context(), time.Now())
+	if err != nil {
+		http.Error(w, "Ringkasan job hari ini tidak tersedia.", http.StatusServiceUnavailable)
+		return
+	}
+	downloads, err := h.downloadsHistory(r.Context(), trend[0].Date, trend[len(trend)-1].Date)
+	if err != nil {
+		http.Error(w, "Riwayat ukuran Downloads tidak tersedia.", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(struct {
+		dailyJobCounts
+		Trend          []dailyJobCounts `json:"trend"`
+		DownloadsTrend []downloadsDay   `json:"downloadsTrend"`
+	}{dailyJobCounts: trend[len(trend)-1], Trend: trend, DownloadsTrend: downloads})
 }
 
 func (h *jobHistory) recentHandler(w http.ResponseWriter, r *http.Request) {

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { ArrowRight01Icon, Home01Icon, Video01Icon, SubtitleIcon, CheckmarkCircle02Icon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, TranslateIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, GpuIcon } from '@hugeicons/core-free-icons'
+import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, GpuIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -16,24 +16,23 @@ import { CompressPanel } from '@/components/compress-panel'
 import { UploadQueue, useUploadQueue } from '@/components/upload-queue'
 import { FileExplorer } from '@/components/file-explorer'
 import { JobLogPage } from '@/components/job-log-page'
-import { RecentJobs } from '@/components/recent-jobs'
-import { downloadBytes } from '@/lib/downloads'
+import { HomeDashboard } from '@/components/home-dashboard'
+import type { JobActivity } from '@/components/home-dashboard'
 import { parsePage } from '@/lib/navigation'
 
 const HostTerminal = lazy(() => import('@/components/host-terminal'))
 
-type Service = { id: string; name: string; description: string; category: string; port: number; path: string; internal: boolean; online: boolean; latencyMs: number; version?: string; queueEnabled?: boolean }
-type JobActivity = Record<string, { active: number; running: number }>
+type Service = { id: string; name: string; online: boolean; version?: string; queueEnabled?: boolean }
 type Snapshot = { services: Service[]; checkedAt: string; downloadsBytes: number | null }
 const settings = { id: 'settings', name: 'Settings', icon: Settings01Icon } as const
 const navigation = [
   { id: 'home', name: 'Home', icon: Home01Icon },
-  { id: 'download', name: 'Browser', icon: ChromeIcon, service: 'browser', engine: 'Chromium', description: 'Jelajahi dan unduh media' },
-  { id: 'subtitle', name: 'Subtitle', icon: SubtitleIcon, service: 'whisper', engine: 'Whisper ASR', description: 'Transkripsi dan terjemahan' },
-  { id: 'compress', name: 'Compress', icon: Layers01Icon, service: 'ffmate', engine: 'FFmate', description: 'Kompres video dan buat sampel' },
-  { id: 'kiyo', name: 'Kiyo / LTX', icon: Video01Icon, service: 'kiyo', engine: 'Kukkiri', description: 'Restorasi video' },
-  { id: 'keep', name: 'Restorasi wajah', icon: UserCircleIcon, service: 'restore', engine: 'CodeFormer', description: 'Perbaiki detail wajah di foto' },
-  { id: 'files', name: 'Files', icon: FolderOpenIcon, engine: 'Patool', description: 'Kelola file di server' },
+  { id: 'download', name: 'Browser', icon: ChromeIcon },
+  { id: 'subtitle', name: 'Subtitle', icon: SubtitleIcon },
+  { id: 'compress', name: 'Compress', icon: Layers01Icon },
+  { id: 'kiyo', name: 'Kiyo / LTX', icon: Video01Icon },
+  { id: 'keep', name: 'Restorasi wajah', icon: UserCircleIcon },
+  { id: 'files', name: 'Files', icon: FolderOpenIcon },
 ] as const
 
 
@@ -68,7 +67,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
     window.addEventListener('popstate', update)
     return () => { window.removeEventListener('hashchange', update); window.removeEventListener('popstate', update) }
   }, [])
-  const [activeJobs, setActiveJobs] = useState<JobActivity>({})
+  const [activeJobs, setActiveJobs] = useState<JobActivity | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     let timer: number
@@ -79,7 +78,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
         const counts: JobActivity = await response.json()
         if (!controller.signal.aborted) setActiveJobs(counts)
       } catch {
-        if (!controller.signal.aborted) setActiveJobs({})
+        if (!controller.signal.aborted) setActiveJobs(null)
       }
       if (!controller.signal.aborted) timer = window.setTimeout(loadActiveJobs, 3000)
     }
@@ -113,11 +112,6 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   const gpuName = document.querySelector<HTMLMetaElement>('meta[name="patool-gpu"]')?.content
   const kiyo = all.find(service => service.id === 'kiyo')
   const selected = page === 'log' ? { name: 'Lihat log' } : page === 'settings' ? settings : navigation.find(item => item.id === page)!
-  function status(id?: string) {
-    const service = all.find(s => s.id === id)
-    if (!service) return <Badge variant="outline" className="status">{id ? 'Memuat…' : 'CLI'}</Badge>
-    return <Badge variant="outline" className={service.online ? 'status online' : 'status offline'}>{service.online ? <HugeiconsIcon icon={CheckmarkCircle02Icon} size={13} /> : <HugeiconsIcon icon={CancelCircleIcon} size={13} />}{service.online ? 'Online' : 'Offline'}</Badge>
-  }
   return (
     <div className="workspace-shell">
       <aside className="mini-sidebar" onKeyDown={event => {
@@ -136,7 +130,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
       }}>
         <a className="sidebar-logo" href="#home" aria-label="Patool Home"><HugeiconsIcon icon={ClapperboardIcon} size={23} /></a>
         <nav aria-label="Menu utama">{navigation.map(item => {
-          const activity = activeJobs[item.id]
+          const activity = activeJobs?.[item.id]
           const count = activity?.active ?? 0
           const label = count ? `${item.name} · ${count} job aktif` : item.name
           return <a key={item.id} href={'#' + item.id} aria-label={label} aria-current={page === item.id ? 'page' : undefined}>
@@ -196,37 +190,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
         </header>
         <main ref={main} tabIndex={-1} aria-label={selected.name}>
           {error && <div className="error" role="alert"><HugeiconsIcon icon={CancelCircleIcon} size={18} /><span>{error}</span><Button variant="ghost" onClick={() => void refresh()} disabled={refreshing}>Coba lagi</Button></div>}
-          {page === 'home' && <div className="home-dashboard">
-            <section className="home-services" aria-label="Status layanan">
-              <div><h2>Status layanan</h2><p>{data ? `Diperbarui ${new Date(data.checkedAt).toLocaleTimeString('id-ID')}` : 'Memuat status layanan…'}</p></div>
-              {data && <div className="home-service-counts"><Badge variant="outline" className="status online">{all.filter(service => service.online).length} online</Badge><Badge variant="outline" className={all.some(service => !service.online) ? 'status offline' : 'status'}>{all.filter(service => !service.online).length} offline</Badge></div>}
-            </section>
-            <section aria-labelledby="home-apps">
-              <h2 id="home-apps" className="home-section-heading">Aplikasi</h2>
-              <div className="app-grid">{navigation.map(item => {
-                if (!('engine' in item)) return null
-                const version = 'service' in item ? all.find(service => service.id === item.service)?.version : undefined
-                return <a className="app-card" key={item.id} href={'#' + item.id}>
-                  <div className="app-card-top">
-                    <span className="app-icon"><HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" /></span>
-                    {'service' in item ? status(item.service) : <Badge variant="outline" className="status" title="Total ukuran file di Downloads">{data?.downloadsBytes == null ? '—' : downloadBytes(data.downloadsBytes)}</Badge>}
-                  </div>
-                  <div><h3>{item.name}</h3><p>{item.description}</p></div>
-                  <div className="app-card-footer"><span>{item.engine}{version && ` · ${item.id === 'keep' ? version.slice(0, 12) : version}`}</span><HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" /></div>
-                </a>
-              })}</div>
-            </section>
-            <div className="home-details">
-              <RecentJobs />
-              <section className="home-detail" aria-labelledby="home-engines">
-                <h2 id="home-engines">Layanan pendukung</h2>
-                {all.filter(service => service.internal || service.id === 'subtitles').map(service => <div className="home-engine" key={service.id}>
-                  <HugeiconsIcon icon={TranslateIcon} size={18} aria-hidden="true" /><span>{service.name}</span>{status(service.id)}
-                </div>)}
-                {!data && <p className="home-message">{error ? 'Status belum tersedia.' : 'Memuat layanan…'}</p>}
-              </section>
-            </div>
-          </div>}
+          {page === 'home' && <HomeDashboard activity={activeJobs} services={data?.services} checkedAt={data?.checkedAt} downloadsBytes={data?.downloadsBytes} serviceError={!!error} />}
           {/* Keep theme synchronization active on every page. */}
           <div hidden={page !== 'settings'}><SettingsPanel active={page === 'settings'} keepBrowserConnected={keepBrowserConnected} onKeepBrowserConnectedChange={setKeepBrowserConnected} /></div>
           {(page === 'download' || (keepBrowserConnected && browserOpened)) && <div hidden={page !== 'download'}><DownloadPanel /></div>}

@@ -5,7 +5,7 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { Cancel01Icon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 
-export type Confirmation = { title: string; description: string; confirmLabel: string; onConfirm: () => void | Promise<void> }
+export type Confirmation = { title: string; description: string; confirmLabel: string; focusConfirm?: boolean; onConfirm: () => void | Promise<void> }
 
 export function ConfirmAction({ children, ...confirmation }: Confirmation & { children: ReactElement }) {
   const [pending, setPending] = useState<Confirmation | null>(null)
@@ -25,7 +25,7 @@ export function ConfirmDialog({ pending, onOpenChange, children, returnFocus }: 
   return <Dialog.Root open={pending !== null} onOpenChange={open => { if (!busy) { onOpenChange(open); setError('') } }}>
     {children && <Dialog.Trigger asChild>{children}</Dialog.Trigger>}
     <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content role="alertdialog" aria-modal="true" className="file-dialog confirmation-dialog"
-      onOpenAutoFocus={event => { event.preventDefault(); cancel.current?.focus() }}
+      onOpenAutoFocus={event => { event.preventDefault(); (pending?.focusConfirm ? confirm.current : cancel.current)?.focus() }}
       onCloseAutoFocus={event => { if (returnFocus?.current) { event.preventDefault(); returnFocus.current.focus() } }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault() }}
       onPointerDownOutside={event => { if (busy) event.preventDefault() }}>

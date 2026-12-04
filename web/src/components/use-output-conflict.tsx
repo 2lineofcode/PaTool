@@ -27,7 +27,7 @@ export function useOutputConflict() {
   const dialog = <Dialog.Root open={!!conflict} onOpenChange={open => { if (!open) choose(null) }}>
     <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog">
       <Dialog.Title>Nama file hasil sudah ada</Dialog.Title>
-      <Dialog.Description className="media-info-path">Downloads/{conflict?.path}</Dialog.Description>
+      <Dialog.Description className="media-info-path">{conflict && (conflict.paths ?? [conflict.path]).map(path => <span className="block" key={path}>Downloads/{path}</span>)}</Dialog.Description>
       <p className="compress-hint">Buat file baru dengan akhiran angka, atau timpa hasil lama setelah proses baru berhasil. File sumber tetap disimpan.</p>
       {conflict && !conflict.canOverwrite && <p className="compress-hint">Nama ini masih dipakai job lain atau bukan file biasa, sehingga tidak bisa ditimpa.</p>}
       <div className="file-dialog-actions">

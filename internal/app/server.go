@@ -16,11 +16,14 @@ func NewServer(dist fs.FS) *http.Server {
 func newServer(dist fs.FS, history *jobHistory, logDirectory string, subtitle *subtitleJobs) *http.Server {
 	mux := http.NewServeMux()
 	ctx, cancel := context.WithCancel(context.Background())
+	go runTrashCleanup(ctx, "/host/disk")
 	if history != nil {
+		go history.sampleDownloads(ctx, "/host/disk")
 		go syncJobHistory(ctx, subtitle.retryHistory)
 		mux.HandleFunc("GET /api/job-history/{engine}/{id}/log", history.logHandler)
 		mux.HandleFunc("GET /api/job-history/recent", history.recentHandler)
 		mux.HandleFunc("GET /api/job-history/active", history.activeHandler)
+		mux.HandleFunc("GET /api/job-history/today", history.todayHandler)
 		mux.Handle("POST /api/subtitles/{id}/remove", http.NewCrossOriginProtection().Handler(http.HandlerFunc(subtitle.remove)))
 		go syncJobHistory(ctx, func(ctx context.Context) error {
 			return archiveCompress(ctx, history, "/host/disk", "http://ffmate:3000", logDirectory)
@@ -66,6 +69,8 @@ func newServer(dist fs.FS, history *jobHistory, logDirectory string, subtitle *s
 	mux.Handle("POST /api/compress/{id}/cancel", http.NewCrossOriginProtection().Handler(compress))
 	mux.Handle("POST /api/files/upload", http.NewCrossOriginProtection().Handler(uploadHandler("/host/disk")))
 	mux.Handle("POST /api/files/action", http.NewCrossOriginProtection().Handler(fileActionHandler("/host/disk")))
+	mux.HandleFunc("GET /api/files/trash", listTrashHandler("/host/disk"))
+	mux.Handle("POST /api/files/trash/{id}/restore", http.NewCrossOriginProtection().Handler(restoreTrashHandler("/host/disk")))
 	mux.HandleFunc("GET /api/files/archive", archiveHandler("/host/disk"))
 	mux.HandleFunc("GET /api/files/metadata", mediaMetadataHandler("/host/disk"))
 	mux.HandleFunc("GET /api/files", filesHandler("/host/disk", "list"))

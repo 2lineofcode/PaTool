@@ -10,10 +10,11 @@ import { navigate } from '@/lib/navigation'
 import { deleteJobFile, jobFileURL } from '@/lib/job-actions'
 import { FileInfo } from '@/components/file-info'
 
-export function JobCardActions({ engine, id, output, hasLog, canRemove, busy, fileDeleted, onRemove, onFileDeleted }: {
+export function JobCardActions({ engine, id, output, outputLabel, hasLog, canRemove, busy, fileDeleted, onRemove, onFileDeleted }: {
   engine: 'subtitle' | 'compress' | 'kiyo' | 'keep'
   id: string
   output?: string
+  outputLabel?: string
   hasLog: boolean
   canRemove: boolean
   busy: boolean
@@ -25,6 +26,7 @@ export function JobCardActions({ engine, id, output, hasLog, canRemove, busy, fi
   const [infoOpen, setInfoOpen] = useState(false)
   const [pending, setPending] = useState<Confirmation | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const label = outputLabel ? ` (${outputLabel})` : ''
   return <div className="ml-auto flex items-center gap-2">
     {canRemove && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
       void onRemove().catch(() => { /* The queue already displays the error. */ })
@@ -32,22 +34,23 @@ export function JobCardActions({ engine, id, output, hasLog, canRemove, busy, fi
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild><Button ref={trigger} variant="ghost" size="icon" aria-label="Aksi lainnya" title="Aksi lainnya" disabled={busy}><HugeiconsIcon icon={MoreVerticalIcon} size={18} /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-48" onCloseAutoFocus={event => { if (infoOpen || pending) event.preventDefault() }}>
-        <DropdownMenuItem disabled={!output || fileDeleted} onSelect={() => { if (output) navigate(jobFileURL(output, location.href)) }}><HugeiconsIcon icon={FolderOpenIcon} size={16} />Buka di Files</DropdownMenuItem>
-        <DropdownMenuItem disabled={!output || fileDeleted} onSelect={() => setInfoOpen(true)}><HugeiconsIcon icon={InformationCircleIcon} size={16} />File Info</DropdownMenuItem>
+        <DropdownMenuItem disabled={!output || fileDeleted} onSelect={() => { if (output) navigate(jobFileURL(output, location.href)) }}><HugeiconsIcon icon={FolderOpenIcon} size={16} />Buka di Files{label}</DropdownMenuItem>
+        <DropdownMenuItem disabled={!output || fileDeleted} onSelect={() => setInfoOpen(true)}><HugeiconsIcon icon={InformationCircleIcon} size={16} />File Info{label}</DropdownMenuItem>
         <DropdownMenuItem disabled={!hasLog} asChild><a href={`#log?engine=${engine}&id=${encodeURIComponent(id)}`}><HugeiconsIcon icon={File01Icon} size={16} />Lihat Log</a></DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={!canRemove || !output || fileDeleted || busy} variant="destructive" onSelect={() => {
           if (!output) return
           setPending({
             title: 'Hapus file hasil?',
-            description: `File hasil Downloads/${output} akan dihapus permanen. File sumber dan riwayat tetap disimpan.`,
-            confirmLabel: 'Hapus File',
+            description: `File hasil Downloads/${output} bisa dipulihkan dari Trash di Files dalam 3 hari.`,
+            confirmLabel: 'Pindahkan ke Trash',
+            focusConfirm: true,
             onConfirm: async () => {
               await deleteJobFile(output)
               onFileDeleted()
             },
           })
-        }}><HugeiconsIcon icon={FileRemoveIcon} size={16} />Hapus File</DropdownMenuItem>
+        }}><HugeiconsIcon icon={FileRemoveIcon} size={16} />Hapus File{label}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
     <ConfirmDialog pending={pending} onOpenChange={open => { if (!open) setPending(null) }} returnFocus={trigger} />

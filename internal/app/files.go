@@ -209,7 +209,7 @@ func filesHandler(directory string, mode string) http.HandlerFunc {
 			disposition := "attachment"
 			if mode == "stream" {
 				types := map[string]string{
-					".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg",
+					".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/matroska", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg",
 					".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
 					".avif": "image/avif", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff", ".heic": "image/heic",
 				}

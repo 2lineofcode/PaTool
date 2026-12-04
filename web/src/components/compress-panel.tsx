@@ -151,9 +151,11 @@ export function CompressPanel() {
         const detail = settings && [
           settings.engine === 'cpu' ? 'CPU' : 'GPU',
           settings.codec.toUpperCase(),
-          settings.targetSizeMB ? `Target ${settings.targetSizeMB} MB · ${settings.videoBitrate} kbps` : settings.mode === 'bitrate' ? `${settings.videoBitrate} kbps` : `${settings.engine === 'cpu' ? 'CRF' : 'CQ'} ${settings.quality}`,
+          ...(settings.targetSizeMB
+            ? [`Target ${settings.targetSizeMB} MB`, `${settings.videoBitrate} kbps`]
+            : [settings.mode === 'bitrate' ? `${settings.videoBitrate} kbps` : `${settings.engine === 'cpu' ? 'CRF' : 'CQ'} ${settings.quality}`]),
           settings.resolution === 'original' ? 'Resolusi asli' : `≤${settings.resolution}p`,
-        ].join(' · ')
+        ]
         return <article className="compress-job" key={job.id} data-job-id={job.id} data-state={job.status}>
           <JobCardHeading input={job.input} detail={detail} icon={Layers01Icon} status={job.status} statusLabel={compressStatus[job.status] ?? job.status} />
           <JobTiming job={job} sizeSummary={sizeSummary} />

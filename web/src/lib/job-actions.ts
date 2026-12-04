@@ -30,7 +30,7 @@ export async function getJobFileInfo(file: string, signal?: AbortSignal): Promis
   return result
 }
 
-export type OutputConflict = { code: 'output_exists'; path: string; canOverwrite: boolean }
+export type OutputConflict = { code: 'output_exists'; path: string; paths?: string[]; canOverwrite: boolean }
 export async function createOutputJob<T>(endpoint: string, payload: object, choose: (conflict: OutputConflict) => Promise<'new' | 'overwrite' | null>): Promise<T | null> {
   let outputPolicy = 'ask'
   for (;;) {

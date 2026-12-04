@@ -94,9 +94,9 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
   const disabled = !(restore ? photo : video) || !!jobsError || busy || workerBusy || workerOnline === false
 
   function summary(job: Job) {
-    if (job.model === 'codeformer') return `CodeFormer · Fidelity ${formatFidelity(job.fidelity ?? 0.5)} · PNG`
-    if (job.model === 'keep') return `${job.modelLabel ?? 'KEEP'} · Arsip`
-    return `${job.model} · ${job.sensitivity}${job.max1080 ? ' · ≤1080p' : ''}${job.skipCheck ? ' · Pemeriksaan awal dilewati' : ''}`
+    if (job.model === 'codeformer') return ['CodeFormer', `Fidelity ${formatFidelity(job.fidelity ?? 0.5)}`, 'PNG']
+    if (job.model === 'keep') return [job.modelLabel ?? 'KEEP', 'Arsip']
+    return [job.model, job.sensitivity, job.max1080 ? '≤1080p' : '', job.skipCheck ? 'Pemeriksaan awal dilewati' : ''].filter(Boolean)
   }
 
   return <section className="compress-panel" aria-label={title}>
@@ -156,14 +156,14 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
     </div>
     {comparison?.model === 'codeformer' ? <Dialog.Root open onOpenChange={open => { if (!open) setComparison(null) }}>
       <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog video-dialog">
-        <Dialog.Title>Bandingkan foto</Dialog.Title><Dialog.Description>{summary(comparison)}</Dialog.Description>
+        <Dialog.Title>Bandingkan foto</Dialog.Title><Dialog.Description>{summary(comparison).join(' · ')}</Dialog.Description>
         <div className="grid grid-cols-2 gap-3">
           <figure><figcaption>Asli</figcaption><img className="file-image-preview" src={photoURL(comparison.input)} alt="Foto asli" /></figure>
           <figure><figcaption>Hasil</figcaption><img className="file-image-preview" src={photoURL(comparison.output)} alt="Foto hasil restorasi" /></figure>
         </div>
         <div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div>
       </Dialog.Content></Dialog.Portal>
-    </Dialog.Root> : comparison && <Suspense fallback={<p role="status">Memuat pembanding…</p>}><VideoComparison input={comparison.input} output={comparison.output} start={comparison.sample?.start ?? 0} duration={comparison.sample?.duration} onClose={() => setComparison(null)} details={summary(comparison)} /></Suspense>}
+    </Dialog.Root> : comparison && <Suspense fallback={<p role="status">Memuat pembanding…</p>}><VideoComparison input={comparison.input} output={comparison.output} start={comparison.sample?.start ?? 0} duration={comparison.sample?.duration} onClose={() => setComparison(null)} details={summary(comparison).join(' · ')} /></Suspense>}
     <Dialog.Root open={!!preview} onOpenChange={open => { if (!open) setPreview(null) }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog video-dialog"><Dialog.Title>Hasil {title}</Dialog.Title><Dialog.Description className="sr-only">Pratinjau hasil restorasi.</Dialog.Description>{preview && (isRestorePhoto(preview) ? <img className="file-image-preview" src={photoURL(preview)} alt="Foto hasil restorasi" /> : <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview key={preview} path={preview} /></Suspense>)}<div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div></Dialog.Content></Dialog.Portal></Dialog.Root>
     {outputConflict.dialog}
   </section>

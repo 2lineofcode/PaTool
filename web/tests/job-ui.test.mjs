@@ -32,7 +32,48 @@ try {
   assert.match(timing, /1 mnt 2 dtk/)
   assert.match(timing, /<time dateTime=/)
   assert.match(timing, /<dt>Selesai<\/dt><dd>—<\/dd>/)
-  console.log('Job loading, empty state, picker action, and timing checks passed')
+  const { JobCardHeading } = await server.ssrLoadModule('/src/components/job-card-heading.tsx')
+  const jobHeader = detail => renderToStaticMarkup(createElement(JobCardHeading, {
+    input: 'media/clip.mkv', detail, icon: Video01Icon, status: 'done', statusLabel: 'Selesai',
+  }))
+  assert.match(jobHeader(['JA → EN + ID']), /data-variant="secondary"[^>]*>.*JA → EN \+ ID/)
+  assert.equal((jobHeader(['GPU', 'AV1', 'CQ 30']).match(/data-variant="secondary"/g) ?? []).length, 3)
+  assert.doesNotMatch(jobHeader(), /class="job-detail"/)
+  const { HomeDashboard } = await server.ssrLoadModule('/src/components/home-dashboard.tsx')
+  const dashboard = renderToStaticMarkup(createElement(HomeDashboard, {
+    activity: { subtitle: { active: 5, running: 2, queued: 3 }, compress: { active: 4, running: 1, queued: 3 } },
+    services: [{ id: 'browser', name: 'Chromium', online: true }, { id: 'restore', name: 'Restorasi wajah', online: false }],
+    checkedAt: '2026-12-03T18:00:00Z', downloadsBytes: 1024, serviceError: false,
+  }))
+  assert.match(dashboard, /<dd><strong>3<\/strong><\/dd>/)
+  assert.match(dashboard, /<dd><strong>6<\/strong><\/dd>/)
+  assert.match(dashboard, /Job terbaru/)
+  assert.match(dashboard, /1\/2 Online/)
+  assert.match(dashboard, /Restorasi wajah/)
+  assert.match(dashboard, /Downloads · 1\.0 KiB/)
+  assert.doesNotMatch(dashboard, /Perbarui status layanan/)
+  assert.match(dashboard, /class="app-icon" aria-hidden="true"/)
+
+  const { HomeJobTrend } = await server.ssrLoadModule('/src/components/home-job-trend.tsx')
+  const trend = Array.from({ length: 30 }, (_, index) => ({
+    date: '2026-11-' + String(index + 1).padStart(2, '0'),
+    completed: index === 29 ? 4 : 0,
+    failed: index === 29 ? 2 : 0,
+  }))
+  const chart = renderToStaticMarkup(createElement(HomeJobTrend, {
+    trend, downloadsTrend: [{ date: '2026-11-27', bytes: 1024 }, { date: '2026-11-30', bytes: 3072 }],
+    downloadsBytes: 4096, unavailable: false,
+  }))
+  assert.equal((chart.match(/class="trend-day"/g) ?? []).length, 28)
+  assert.equal((chart.match(/tabindex="0"/g) ?? []).length, 2)
+  assert.match(chart, /aria-pressed="true">14 hari/)
+  assert.match(chart, /4 selesai, 2 gagal/)
+  assert.match(chart, /<strong>6<\/strong>/)
+  assert.match(chart, /<strong>4\.0 KiB<\/strong>/)
+  assert.match(chart, /3\.0 KiB · \+2\.0 KiB/)
+  assert.match(chart, /belum tercatat/)
+  assert.match(chart, /class="downloads-trend-line"/)
+  console.log('Job and dashboard UI checks passed')
 } finally {
   await server.close()
 }

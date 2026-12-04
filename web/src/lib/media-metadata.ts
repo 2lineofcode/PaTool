@@ -2,7 +2,15 @@ export type MediaMetadata = {
   size: number; duration: number; bitRate: number; format: string
   video?: { codec: string; width: number; height: number; fps: number; pixelFormat: string }
   audio: { codec: string; channels: number; sampleRate: number; bitRate: number }[]
+  subtitles: { codec: string; language: string; title: string; default: boolean; forced: boolean }[]
 }
+const languageNames = new Intl.DisplayNames(['id'], { type: 'language', fallback: 'none' })
+export function subtitleLanguage(language: string) {
+  if (!language || language.toLowerCase() === 'und') return 'Bahasa tidak diketahui'
+  try { return languageNames.of(language) ?? language }
+  catch { return language }
+}
+
 export function mediaDuration(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return '—'
   const value = Math.floor(seconds)

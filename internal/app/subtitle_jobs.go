@@ -27,19 +27,22 @@ var subtitleCue = regexp.MustCompile(`(?m)^\d+\r?\n\d{2,}:\d{2}:\d{2},\d{3} --> 
 
 type subtitleJob struct {
 	jobTimes
-	ID           string `json:"id"`
-	OutputPolicy string `json:"outputPolicy,omitempty"`
-	Target       string `json:"target,omitempty"`
-	Input        string `json:"input"`
-	Language     string `json:"language"`
-	Mode         string `json:"mode"`
-	Status       string `json:"status"`
-	Uploaded     int64  `json:"uploaded"`
-	Size         int64  `json:"size"`
-	OutputSize   int    `json:"outputSize,omitempty"`
-	Output       string `json:"output,omitempty"`
-	Error        string `json:"error,omitempty"`
-	HasLog       bool   `json:"hasLog,omitempty"`
+	ID                string `json:"id"`
+	OutputPolicy      string `json:"outputPolicy,omitempty"`
+	Target            string `json:"target,omitempty"`
+	Input             string `json:"input"`
+	Language          string `json:"language"`
+	Mode              string `json:"mode"`
+	Status            string `json:"status"`
+	Uploaded          int64  `json:"uploaded"`
+	Size              int64  `json:"size"`
+	OutputSize        int    `json:"outputSize,omitempty"`
+	Output            string `json:"output,omitempty"`
+	EnglishTarget     string `json:"englishTarget,omitempty"`
+	EnglishOutput     string `json:"englishOutput,omitempty"`
+	EnglishOutputSize int    `json:"englishOutputSize,omitempty"`
+	Error             string `json:"error,omitempty"`
+	HasLog            bool   `json:"hasLog,omitempty"`
 }
 
 func (job subtitleJob) MarshalJSON() ([]byte, error) {
@@ -146,6 +149,9 @@ func (s *subtitleJobs) occupiedOutputs() map[string]bool {
 	for _, job := range s.jobs {
 		if job.Status == "queued" || job.Status == "uploading" || job.Status == "processing" {
 			occupied[job.Target] = true
+			if job.EnglishTarget != "" {
+				occupied[job.EnglishTarget] = true
+			}
 		}
 	}
 	return occupied
@@ -158,14 +164,37 @@ func (job subtitleJob) outputTask() string {
 	return "sub-" + job.Mode
 }
 
+func (job *subtitleJob) selectTargets(root *os.Root, occupied map[string]bool) error {
+	var err error
+	job.Target, err = selectOutput(root, job.Input, job.outputTask(), ".srt", job.OutputPolicy, occupied)
+	if job.Mode != "id" {
+		return err
+	}
+	var englishErr error
+	job.EnglishTarget, englishErr = selectOutput(root, job.Input, "sub-en", ".srt", job.OutputPolicy, occupied)
+	if primary, ok := err.(*outputConflict); ok {
+		if english, ok := englishErr.(*outputConflict); ok {
+			primary.Paths = []string{english.Path, primary.Path}
+			primary.CanOverwrite = primary.CanOverwrite && english.CanOverwrite
+		} else if englishErr != nil {
+			return englishErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return englishErr
+}
+
 func (s *subtitleJobs) update(id string, update func(*subtitleJob)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.jobs {
 		if s.jobs[i].ID == id {
 			status := s.jobs[i].Status
+			englishOutput := s.jobs[i].EnglishOutput
 			update(&s.jobs[i])
-			if status != s.jobs[i].Status {
+			if status != s.jobs[i].Status || englishOutput != s.jobs[i].EnglishOutput {
 				s.persist(s.jobs[i], nil)
 			}
 			return
@@ -262,7 +291,7 @@ func (s *subtitleJobs) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	job := subtitleJob{ID: rand.Text(), OutputPolicy: input.OutputPolicy, Input: input.Path, Language: input.Language, Mode: input.Mode, Status: "queued", Size: info.Size()}
 	s.mu.Lock()
-	job.Target, err = selectOutput(root, job.Input, job.outputTask(), ".srt", job.OutputPolicy, s.occupiedOutputs())
+	err = job.selectTargets(root, s.occupiedOutputs())
 	if err != nil {
 		s.mu.Unlock()
 		outputError(w, err)
@@ -333,7 +362,7 @@ func (s *subtitleJobs) run(job subtitleJob) {
 	s.update(job.ID, func(j *subtitleJob) { j.Size = info.Size() })
 	endpoint, field := s.asr+"/asr", "audio_file"
 	if job.Mode == "id" {
-		endpoint, field = s.bridge+"/jp-to-id", "file"
+		endpoint, field = s.bridge+"/jp-to-id?include_english=true", "file"
 	} else {
 		params := "?output=srt&vad_filter=true&task="
 		if job.Mode == "en" {
@@ -389,53 +418,126 @@ func (s *subtitleJobs) run(job subtitleJob) {
 		failure = fmt.Errorf("Pengiriman media ke Whisper tidak lengkap.")
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, (5<<20)+1))
-	if err != nil {
-		failure = fmt.Errorf("Hasil subtitle tidak bisa dibaca.")
+	readLimit := 5 << 20
+	if job.Mode == "id" {
+		readLimit = 16 << 20
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(readLimit)+1))
+	if err != nil || len(data) > readLimit {
+		failure = fmt.Errorf("Hasil subtitle tidak bisa dibaca atau terlalu besar.")
 		return
 	}
-	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-	if len(bytes.TrimSpace(data)) == 0 {
-		failure = fmt.Errorf("Tidak ada ucapan terdeteksi.")
+	var english []byte
+	if job.Mode == "id" {
+		var pair struct {
+			English    string `json:"en"`
+			Indonesian string `json:"id"`
+		}
+		if !utf8.Valid(data) || json.Unmarshal(data, &pair) != nil {
+			failure = fmt.Errorf("Hasil JP → ID tidak berisi pasangan SRT Inggris dan Indonesia.")
+			return
+		}
+		english, failure = validateSubtitle([]byte(pair.English))
+		if failure != nil {
+			return
+		}
+		data = []byte(pair.Indonesian)
+	}
+	data, failure = validateSubtitle(data)
+	if failure != nil {
 		return
 	}
-	if len(data) > 5<<20 || !utf8.Valid(data) || !subtitleCue.Match(data) {
-		failure = fmt.Errorf("Hasil bukan SRT valid atau melebihi 5 MiB.")
-		return
-	}
-	output := job.Target
-	if job.OutputPolicy == "overwrite" {
-		info, err := root.Lstat(output)
-		if (err == nil && !info.Mode().IsRegular()) || (err != nil && !os.IsNotExist(err)) {
-			failure = fmt.Errorf("File hasil berubah saat menunggu dan tidak bisa ditimpa.")
+	if english != nil {
+		if failure = checkSubtitleOutput(root, job.Target, job.OutputPolicy); failure != nil {
+			return
+		}
+		if failure = s.saveSubtitle(root, job, true, english); failure != nil {
 			return
 		}
 	}
-	for err == nil {
-		err = saveOutput(root, path.Dir(job.Input), path.Base(output), bytes.NewReader(data), job.OutputPolicy == "overwrite")
-		if !os.IsExist(err) || job.OutputPolicy == "ask" {
-			break
-		}
-		s.mu.Lock()
-		output, err = selectOutput(root, job.Input, job.outputTask(), ".srt", job.OutputPolicy, s.occupiedOutputs())
-		if err == nil {
-			for i := range s.jobs {
-				if s.jobs[i].ID == job.ID {
-					s.jobs[i].Target = output
-					break
-				}
-			}
-		}
-		s.mu.Unlock()
-	}
-	if err != nil {
-		failure = fmt.Errorf("Gagal menyimpan SRT. Periksa izin folder atau ruang disk.")
+	if failure = s.saveSubtitle(root, job, false, data); failure != nil {
 		return
 	}
 	s.update(job.ID, func(j *subtitleJob) {
 		j.Status = "done"
 		j.FinishedAt = time.Now().UnixMilli()
-		j.Output = output
-		j.OutputSize = len(data)
 	})
+}
+
+func validateSubtitle(data []byte) ([]byte, error) {
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, fmt.Errorf("Tidak ada ucapan terdeteksi.")
+	}
+	if len(data) > 5<<20 || !utf8.Valid(data) || !subtitleCue.Match(data) {
+		return nil, fmt.Errorf("Hasil bukan SRT valid atau melebihi 5 MiB.")
+	}
+	return data, nil
+}
+
+func checkSubtitleOutput(root *os.Root, output, policy string) error {
+	if output == "" || (policy != "overwrite" && policy != "ask") {
+		return nil
+	}
+	info, err := root.Lstat(output)
+	if os.IsNotExist(err) || (err == nil && policy == "overwrite" && info.Mode().IsRegular()) {
+		return nil
+	}
+	return fmt.Errorf("File hasil berubah saat menunggu. Periksa nama atau izin folder.")
+}
+
+func (s *subtitleJobs) saveSubtitle(root *os.Root, job subtitleJob, english bool, data []byte) error {
+	output, task, policy := job.Target, job.outputTask(), job.OutputPolicy
+	if english {
+		output, task = job.EnglishTarget, "sub-en"
+		if output == "" {
+			// Jobs queued before dual output was added have no overwrite consent for English.
+			policy = "new"
+		}
+	}
+	retarget := func() (string, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		target, err := selectOutput(root, job.Input, task, ".srt", policy, s.occupiedOutputs())
+		if err == nil {
+			for i := range s.jobs {
+				if s.jobs[i].ID == job.ID {
+					if english {
+						s.jobs[i].EnglishTarget = target
+					} else {
+						s.jobs[i].Target = target
+					}
+					break
+				}
+			}
+		}
+		return target, err
+	}
+	var err error
+	if output == "" {
+		output, err = retarget()
+	}
+	if err == nil {
+		if err := checkSubtitleOutput(root, output, policy); err != nil {
+			return err
+		}
+	}
+	for err == nil {
+		err = saveOutput(root, path.Dir(job.Input), path.Base(output), bytes.NewReader(data), policy == "overwrite")
+		if !os.IsExist(err) || policy == "ask" {
+			break
+		}
+		output, err = retarget()
+	}
+	if err != nil {
+		return fmt.Errorf("Gagal menyimpan %s.srt. Periksa nama file, izin folder, atau ruang disk.", task)
+	}
+	s.update(job.ID, func(j *subtitleJob) {
+		if english {
+			j.EnglishOutput, j.EnglishOutputSize = output, len(data)
+		} else {
+			j.Output, j.OutputSize = output, len(data)
+		}
+	})
+	return nil
 }

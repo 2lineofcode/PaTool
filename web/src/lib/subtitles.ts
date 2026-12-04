@@ -19,7 +19,9 @@ export function subtitleToVtt(source: string): string {
   return `WEBVTT\n\n${cues.join('\n\n')}\n`
 }
 export function videoType(name: string): string | undefined {
-  return ({ mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', ogv: 'video/ogg' } as Record<string, string>)[name.split('.').pop()?.toLowerCase() ?? '']
+  const dot = name.lastIndexOf('.')
+  if (dot < 0) return undefined
+  return ({ '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mkv': 'video/matroska', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg' } as Record<string, string>)[name.slice(dot).toLowerCase()]
 }
 
 export function parseSubtitleCues(source: string) {

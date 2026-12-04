@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,8 +48,9 @@ type actionResult struct {
 
 func remuxPreview(ctx context.Context, root *os.Root, name string) (string, error) {
 	ext := path.Ext(name)
-	if !strings.EqualFold(ext, ".mp4") {
-		return "", fmt.Errorf("MP4 required")
+	format := strings.ToLower(ext)
+	if !videoExtensions[format] {
+		return "", fmt.Errorf("video required")
 	}
 	parent, err := root.OpenRoot(path.Dir(name))
 	if err != nil {
@@ -67,7 +69,41 @@ func remuxPreview(ctx context.Context, root *os.Root, name string) (string, erro
 	}
 	defer input.Close()
 	if info, err := input.Stat(); err != nil || !info.Mode().IsRegular() {
-		return "", fmt.Errorf("regular MP4 required")
+		return "", fmt.Errorf("regular video required")
+	}
+	args := []string{"-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file"}
+	if format == ".mp4" || format == ".m4v" || format == ".mov" {
+		args = append(args, "-f", "mov", "-enable_drefs", "0")
+	} else {
+		args = append(args, "-format_whitelist", "matroska,webm,avi,mpegts,mpeg,ogg")
+	}
+	args = append(args, "-i", "/proc/self/fd/3", "-map", "0:V:0", "-map", "0:a?", "-c", "copy")
+	if format == ".mp4" {
+		args = append(args, "-map", "0:s?")
+	} else {
+		metadata, err := probeMediaFile(ctx, input)
+		if err != nil || metadata.Video == nil {
+			return "", fmt.Errorf("video tidak valid")
+		}
+		video := metadata.Video
+		browserH264 := video.Codec == "h264" && (video.PixelFormat == "yuv420p" || video.PixelFormat == "yuvj420p")
+		browserAV1OrVP9 := (video.Codec == "av1" || video.Codec == "vp9") && (video.PixelFormat == "yuv420p" || video.PixelFormat == "yuv420p10le")
+		if !browserH264 && !browserAV1OrVP9 {
+			args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+				"-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p")
+		}
+		for index, track := range metadata.Audio {
+			if track.Codec != "aac" {
+				args = append(args, "-c:a:"+strconv.Itoa(index), "aac")
+			}
+		}
+		for index, track := range metadata.Subtitles {
+			switch track.Codec {
+			case "subrip", "ass", "ssa", "webvtt", "mov_text", "text":
+				args = append(args, "-map", "0:s:"+strconv.Itoa(index))
+			}
+		}
+		args = append(args, "-c:s", "mov_text")
 	}
 	temporary := ".patool-preview-" + rand.Text()
 	output, err := parent.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -78,7 +114,7 @@ func remuxPreview(ctx context.Context, root *os.Root, name string) (string, erro
 	defer output.Close()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-y", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-i", "/proc/self/fd/3", "-map", "0:V:0", "-map", "0:a?", "-map", "0:s?", "-c", "copy", "-movflags", "+faststart", "-f", "mp4", "/proc/self/fd/4")
+	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, "-movflags", "+faststart", "-f", "mp4", "/proc/self/fd/4")...)
 	cmd.ExtraFiles = []*os.File{input, output}
 	if err := cmd.Run(); err != nil {
 		return "", err
@@ -103,16 +139,41 @@ func fileActionHandler(directory string) http.HandlerFunc {
 			Paths       []string `json:"paths"`
 			Name        string   `json:"name"`
 			Destination string   `json:"destination"`
+			Overwrite   bool     `json:"overwrite"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
-		if decoder.Decode(&request) != nil || len(request.Paths) == 0 || len(request.Paths) > 100 || (request.Action != "rename" && request.Action != "delete" && request.Action != "mkdir" && request.Action != "move" && request.Action != "remux") {
+		if decoder.Decode(&request) != nil || len(request.Paths) == 0 || len(request.Paths) > 100 {
 			http.Error(w, "Invalid action", 400)
 			return
 		}
+		switch request.Action {
+		case "rename", "delete", "mkdir", "move", "remux", "embed-subtitle":
+		default:
+			http.Error(w, "Invalid action", 400)
+			return
+		}
+		if request.Action == "embed-subtitle" {
+			ext := strings.ToLower(path.Ext(request.Paths[0]))
+			const selectionError = "Pilih satu video MP4 atau MKV dan minimal satu file SRT."
+			if len(request.Paths) < 2 || (ext != ".mp4" && ext != ".mkv") {
+				http.Error(w, selectionError, 400)
+				return
+			}
+			for _, subtitle := range request.Paths[1:] {
+				if !strings.EqualFold(path.Ext(subtitle), ".srt") {
+					http.Error(w, selectionError, 400)
+					return
+				}
+			}
+			if !request.Overwrite && (!mutablePath(request.Name) || path.Base(request.Name) != request.Name || !strings.EqualFold(path.Ext(request.Name), ext)) {
+				http.Error(w, "Masukkan nama file hasil dengan ekstensi video sumber.", 400)
+				return
+			}
+		}
 		if request.Action == "remux" && len(request.Paths) != 1 {
-			http.Error(w, "Select one MP4", 400)
+			http.Error(w, "Pilih satu video.", 400)
 			return
 		}
 		if request.Action == "move" && !validFilePath(request.Destination) {
@@ -144,6 +205,24 @@ func fileActionHandler(directory string) http.HandlerFunc {
 		}
 		defer root.Close()
 		result := actionResult{Completed: []string{}, Failed: map[string]string{}}
+		if request.Action == "embed-subtitle" {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			video := request.Paths[0]
+			output, err := embedSubtitle(r.Context(), root, video, request.Paths[1:], request.Name, request.Overwrite)
+			switch {
+			case err == nil:
+				result.Completed = append(result.Completed, output)
+			case os.IsExist(err):
+				result.Failed[video] = "Nama tersebut sudah digunakan."
+			case err == errSubtitleSourceChanged:
+				result.Failed[video] = "Video sedang diproses atau sudah berubah. Refresh folder lalu coba lagi."
+			default:
+				result.Failed[video] = "Gagal menanam subtitle. Periksa video, file SRT, dan ruang disk."
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(result)
+			return
+		}
 		for _, name := range request.Paths {
 			completed := name
 			info, err := root.Lstat(name)
@@ -170,13 +249,16 @@ func fileActionHandler(directory string) http.HandlerFunc {
 					}
 					err = renameFile(root, name, path.Join(request.Destination, path.Base(name)))
 				case "delete":
-					err = root.RemoveAll(name)
+					err = moveToTrash(root, name, time.Now())
 				}
 			}
 			if err != nil {
 				message := "Operasi gagal. Periksa izin atau refresh folder."
 				if request.Action == "remux" {
-					message = "Salinan preview gagal dibuat. Periksa file MP4 dan ruang disk."
+					message = "Salinan preview gagal dibuat. Periksa file video dan ruang disk."
+				}
+				if request.Action == "delete" {
+					message = "Item gagal dipindahkan ke Trash. Periksa izin atau refresh folder."
 				}
 				if os.IsExist(err) {
 					message = "Nama tersebut sudah digunakan."

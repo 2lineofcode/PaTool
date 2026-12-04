@@ -1,0 +1,89 @@
+import { useEffect, useState } from 'react'
+import { Activity01Icon, AlertCircleIcon, CheckmarkCircle02Icon, ChromeIcon, Layers01Icon, Mic01Icon, Queue01Icon, ServerStack01Icon, SubtitleIcon, TranslateIcon, UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { Badge } from '@/components/ui/badge'
+import { RecentJobs } from '@/components/recent-jobs'
+import { HomeJobTrend } from '@/components/home-job-trend'
+import type { DownloadsDay, JobDay } from '@/components/home-job-trend'
+import { downloadBytes } from '@/lib/downloads'
+
+export type JobActivity = Record<string, { active: number; running: number; queued: number }>
+type DailyJobs = JobDay & { trend: JobDay[]; downloadsTrend: DownloadsDay[] }
+type Service = { id: string; name: string; online: boolean; version?: string }
+const number = new Intl.NumberFormat('id-ID')
+const time = new Intl.DateTimeFormat('id-ID', { timeStyle: 'short', timeZone: 'Asia/Jakarta' })
+const serviceIcons: Record<string, typeof ServerStack01Icon> = {
+  kiyo: Video01Icon, restore: UserCircleIcon, ffmate: Layers01Icon, browser: ChromeIcon,
+  whisper: Mic01Icon, subtitles: SubtitleIcon, translate: TranslateIcon,
+}
+
+export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, serviceError }: {
+  activity: JobActivity | null
+  services?: Service[]
+  checkedAt?: string
+  downloadsBytes?: number | null
+  serviceError: boolean
+}) {
+  const [today, setToday] = useState<DailyJobs | null>(null)
+  const [summaryError, setSummaryError] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: number
+    async function load() {
+      try {
+        const response = await fetch('/api/job-history/today', { signal: controller.signal, cache: 'no-store' })
+        if (!response.ok) throw new Error()
+        const counts: DailyJobs = await response.json()
+        if (!controller.signal.aborted) { setToday(counts); setSummaryError(false) }
+      } catch {
+        if (!controller.signal.aborted) setSummaryError(true)
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(load, 15000)
+    }
+    void load()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [])
+
+  const queues = activity && Object.values(activity)
+  const cards = [
+    { label: 'Job selesai', value: today?.completed, icon: CheckmarkCircle02Icon, detail: 'Hari ini · WIB', tone: 'positive' },
+    { label: 'Sedang berjalan', value: queues?.reduce((total, queue) => total + queue.running, 0), icon: Activity01Icon, tone: 'active' },
+    { label: 'Menunggu giliran', value: queues?.reduce((total, queue) => total + queue.queued, 0), icon: Queue01Icon },
+    { label: 'Job gagal', value: today?.failed, icon: AlertCircleIcon, detail: 'Hari ini · WIB', tone: 'negative' },
+  ]
+  const online = services?.filter(service => service.online).length ?? 0
+
+  return <div className="home-dashboard">
+    <section aria-labelledby="home-summary">
+      <h2 id="home-summary" className="home-summary-heading">Ringkasan</h2>
+      <dl className="home-kpis">
+        {cards.map(({ label, value, icon, detail, tone }) => <div className="home-kpi" key={label}>
+          <dt>{label}<span className="home-kpi-icon" data-tone={tone}><HugeiconsIcon icon={icon} size={17} aria-hidden="true" /></span></dt>
+          <dd><strong>{value == null ? '—' : number.format(value)}</strong>{detail && <span>{detail}</span>}</dd>
+        </div>)}
+      </dl>
+      {summaryError && <p className="home-message" role="status">Ringkasan hari ini belum bisa diperbarui.</p>}
+    </section>
+    <div className="home-details">
+      <div className="home-main-column">
+        <HomeJobTrend trend={today?.trend} downloadsTrend={today?.downloadsTrend} downloadsBytes={downloadsBytes} unavailable={summaryError} />
+        <RecentJobs />
+      </div>
+      <section className="home-detail" aria-labelledby="home-services">
+        <header className="home-detail-heading">
+          <h2 id="home-services">Services</h2>
+          {!!services?.length && <Badge variant="outline" className={online === services.length ? 'status online' : 'status offline'}>{online}/{services.length} Online</Badge>}
+        </header>
+        {services?.length ? <ul>{services.map(service => <li className="home-engine" key={service.id}>
+          <span className="app-icon" aria-hidden="true"><HugeiconsIcon icon={serviceIcons[service.id] ?? ServerStack01Icon} size={17} /></span>
+          <div><strong>{service.name}</strong>{service.version && <span title={service.version}>{/^[a-f0-9]{20,}$/i.test(service.version) ? service.version.slice(0, 12) : service.version}</span>}</div>
+          <Badge variant="outline" className={service.online ? 'status online' : 'status offline'}><i className="service-indicator" aria-hidden="true" />{service.online ? 'Online' : 'Offline'}</Badge>
+        </li>)}</ul> : <p className="home-message" role="status">{serviceError ? 'Status layanan belum tersedia.' : services ? 'Belum ada layanan.' : 'Memuat layanan…'}</p>}
+        {checkedAt && <footer className="home-detail-footer">
+          {downloadsBytes != null && <span title="Ukuran total file di Downloads">Downloads · {downloadBytes(downloadsBytes)}</span>}
+          <time dateTime={checkedAt}>Diperbarui {time.format(new Date(checkedAt))} WIB</time>
+        </footer>}
+      </section>
+    </div>
+  </div>
+}

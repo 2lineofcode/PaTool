@@ -3,7 +3,7 @@ import threading
 
 import httpx
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 app = FastAPI(title="Japanese audio/video → Indonesian subtitles")
 busy = threading.Lock()
@@ -84,7 +84,7 @@ def translate(client, segments):
 
 
 @app.post("/jp-to-id", response_class=Response)
-def jp_to_id(file: UploadFile = File(...)):
+def jp_to_id(file: UploadFile = File(...), include_english: bool = False):
     """Upload Japanese audio/video; download Indonesian SRT with original timestamps."""
     if not busy.acquire(blocking=False):
         raise HTTPException(409, "Another subtitle job is running; try again after it finishes")
@@ -98,7 +98,11 @@ def jp_to_id(file: UploadFile = File(...)):
             response.raise_for_status()
             segments = response.json()["segments"]
             texts = translate(client, segments)
-        return Response(subtitles(segments, texts), media_type="application/x-subrip",
+        indonesian = subtitles(segments, texts)
+        if include_english:
+            english = subtitles(segments, [segment["text"] for segment in segments])
+            return JSONResponse({"en": english, "id": indonesian})
+        return Response(indonesian, media_type="application/x-subrip",
                         headers={"Content-Disposition": 'attachment; filename="subtitles.id.srt"'})
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as error:
         raise HTTPException(502, f"Transcription/translation failed: {error}") from error
@@ -152,4 +156,32 @@ if __name__ == "__main__":
         lines = [str(i) for i in range(20)] + ["single"]
         assert translate(client, [{"text": line} for line in lines]) == lines
         assert requests[-1] == {"context": [], "lines": ["single"]}
+
+    from fastapi.testclient import TestClient
+    from unittest.mock import patch
+
+    calls = []
+
+    def fake_pipeline(request):
+        calls.append(request.url.path)
+        if request.url.path == "/asr":
+            assert request.url.params["task"] == "translate"
+            assert request.url.params["output"] == "json"
+            return httpx.Response(200, json={"segments": [{"start": 1, "end": 2, "text": "Hello"}]})
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "stop",
+            "message": {"content": '{"translations":["Halo"]}'},
+        }]})
+
+    client_factory = httpx.Client
+    with TestClient(app) as api:
+        with patch("httpx.Client", side_effect=lambda **options: client_factory(transport=httpx.MockTransport(fake_pipeline), **options)):
+            response = api.post("/jp-to-id?include_english=true", files={"file": ("clip.wav", b"audio")})
+            assert response.json() == {
+                "en": "1\n00:00:01,000 --> 00:00:02,000\nHello\n",
+                "id": "1\n00:00:01,000 --> 00:00:02,000\nHalo\n",
+            }
+            assert calls == ["/asr", "/v1/chat/completions"]
+            response = api.post("/jp-to-id", files={"file": ("clip.wav", b"audio")})
+            assert response.text == "1\n00:00:01,000 --> 00:00:02,000\nHalo\n"
     print("Subtitle timestamp and segment checks passed")

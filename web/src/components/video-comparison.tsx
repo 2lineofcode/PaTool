@@ -9,9 +9,15 @@ import { videoType } from '@/lib/subtitles'
 import { comparisonDuration, comparisonSeek } from '@/lib/video-comparison'
 import { mediaDuration } from '@/lib/media-metadata'
 
-type Props = { input: string; output: string; start?: number; duration?: number; details?: ReactNode; onClose: () => void }
+type Props = {
+  input: string; output: string; start?: number; duration?: number; details?: ReactNode
+  fileNames?: [string, string]
+  onClose: () => void
+  onCloseAutoFocus?: (event: Event) => void
+}
 const stream = (path: string) => `/api/files/stream?${new URLSearchParams({ path })}`
-function ComparisonPlayer({ input, output, start = 0, duration }: Props) {
+function ComparisonPlayer({ input, output, start = 0, duration, fileNames }: Props) {
+  const [leftName, rightName] = fileNames ?? ['Asli', 'Hasil']
   const left = useRef<HTMLDivElement>(null), right = useRef<HTMLDivElement>(null)
   const controls = useRef<{ toggle: () => void; seek: (time: number) => void; audio: (side: string) => void } | null>(null)
   const [ready, setReady] = useState(false), [playing, setPlaying] = useState(false), [waiting, setWaiting] = useState(false)
@@ -63,7 +69,7 @@ function ComparisonPlayer({ input, output, start = 0, duration }: Props) {
     }
     players.forEach((player, index) => {
       player.on('loadedmetadata', initialize)
-      player.on('error', () => fail(`${index === 0 ? 'Video asli' : 'Video hasil'} tidak bisa dibuka. File mungkin tidak tersedia atau codec tidak didukung browser.`))
+      player.on('error', () => fail(`Video ${index === 0 ? leftName : rightName} tidak bisa dibuka. File mungkin tidak tersedia atau codec tidak didukung browser.`))
       player.on('waiting', () => { blocked.add(player); if (wanted) { pause(); setWaiting(true) } })
       player.on('seeking', () => { if (wanted) { pause(); setWaiting(true) } })
       const continuePlayback = () => { blocked.delete(player); if (wanted) resume() }
@@ -87,19 +93,19 @@ function ComparisonPlayer({ input, output, start = 0, duration }: Props) {
       audio: side => { source.muted(side !== 'source'); result.muted(side !== 'result') },
     }
     return () => { disposed = true; wanted = false; controls.current = null; players.forEach(player => player.dispose()) }
-  }, [input, output, start, duration])
+  }, [input, output, start, duration, leftName, rightName])
   return <>
-    <div className="comparison-screens"><section><h3>Asli{start > 0 ? ` · mulai ${mediaDuration(start)}` : ''}</h3><div ref={left} /></section><section><h3>Hasil</h3><div ref={right} /></section></div>
+    <div className="comparison-screens"><section><h3 className="wrap-anywhere">{leftName}{start > 0 ? ` · mulai ${mediaDuration(start)}` : ''}</h3><div ref={left} /></section><section><h3 className="wrap-anywhere">{rightName}</h3><div ref={right} /></section></div>
     {error && <p className="destructive" role="alert">{error}</p>}
-    <div className="comparison-controls"><Button type="button" disabled={!ready} onClick={() => controls.current?.toggle()}>{playing ? 'Pause' : 'Play'}</Button><span className="comparison-time">{mediaDuration(time) === '—' ? '00:00:00' : mediaDuration(time)} / {mediaDuration(length)}</span><label htmlFor="comparison-audio">Audio</label><select id="comparison-audio" value={audio} onChange={event => { setAudio(event.target.value); controls.current?.audio(event.target.value) }}><option value="result">Hasil</option><option value="source">Asli</option><option value="none">Mute</option></select>{waiting && <span role="status" className="compress-hint">Buffering…</span>}</div>
+    <div className="comparison-controls"><Button type="button" disabled={!ready} onClick={() => controls.current?.toggle()}>{playing ? 'Pause' : 'Play'}</Button><span className="comparison-time">{mediaDuration(time) === '—' ? '00:00:00' : mediaDuration(time)} / {mediaDuration(length)}</span><label htmlFor="comparison-audio">Audio</label><select id="comparison-audio" value={audio} onChange={event => { setAudio(event.target.value); controls.current?.audio(event.target.value) }}><option value="result">{fileNames ? 'Kanan' : 'Hasil'}</option><option value="source">{fileNames ? 'Kiri' : 'Asli'}</option><option value="none">Mute</option></select>{waiting && <span role="status" className="compress-hint">Buffering…</span>}</div>
     <input className="comparison-seek" aria-label="Posisi perbandingan" type="range" min={0} max={length || 1} step={.05} value={time} disabled={!ready} onChange={event => controls.current?.seek(Number(event.target.value))} />
   </>
 }
 export function VideoComparison(props: Props) {
-  return <Dialog.Root open onOpenChange={open => { if (!open) props.onClose() }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog comparison-dialog">
+  return <Dialog.Root open onOpenChange={open => { if (!open) props.onClose() }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog comparison-dialog" onCloseAutoFocus={props.onCloseAutoFocus}>
     <Dialog.Title>Bandingkan video</Dialog.Title><Dialog.Description>Play dan seek bersama. Perbandingan dibatasi durasi yang tersedia di kedua video.</Dialog.Description>
     {props.details && <p className="compress-hint comparison-details">{props.details}</p>}
     <ComparisonPlayer {...props} />
-    <div className="file-dialog-actions"><Button type="button" variant="ghost" asChild><a href={`/api/files/download?${new URLSearchParams({ path: props.input })}`}>Download asli</a></Button><Button type="button" variant="ghost" asChild><a href={`/api/files/download?${new URLSearchParams({ path: props.output })}`}>Download hasil</a></Button><Dialog.Close asChild><Button type="button" variant="outline">Tutup</Button></Dialog.Close></div>
+    <div className="file-dialog-actions"><Button type="button" variant="ghost" asChild><a href={`/api/files/download?${new URLSearchParams({ path: props.input })}`}>{props.fileNames ? 'Download kiri' : 'Download asli'}</a></Button><Button type="button" variant="ghost" asChild><a href={`/api/files/download?${new URLSearchParams({ path: props.output })}`}>{props.fileNames ? 'Download kanan' : 'Download hasil'}</a></Button><Dialog.Close asChild><Button type="button" variant="outline">Tutup</Button></Dialog.Close></div>
   </Dialog.Content></Dialog.Portal></Dialog.Root>
 }

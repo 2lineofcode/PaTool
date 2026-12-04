@@ -98,17 +98,22 @@ func TestFilesFolderCompletion(t *testing.T) {
 
 func TestVideoStreamRangeAndBoundary(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "sample.mp4"), []byte("0123456789"), 0600)
 	os.WriteFile(filepath.Join(root, "bad.html"), []byte("<script>bad</script>"), 0600)
 	handler := filesHandler(root, "stream")
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "/api/files/stream?path=sample.mp4", nil)
-	r.Header.Set("Range", "bytes=2-5")
-	handler(w, r)
-	if w.Code != 206 || w.Body.String() != "2345" || w.Header().Get("Content-Type") != "video/mp4" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline;") {
-		t.Fatal(w.Code, w.Body.String(), w.Header())
+	for name, mediaType := range map[string]string{"sample.mp4": "video/mp4", "Sample.MKV": "video/matroska"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("0123456789"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/api/files/stream?path="+name, nil)
+		r.Header.Set("Range", "bytes=2-5")
+		handler(w, r)
+		if w.Code != 206 || w.Body.String() != "2345" || w.Header().Get("Content-Type") != mediaType ||
+			!strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline;") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatal(name, w.Code, w.Body.String(), w.Header())
+		}
 	}
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	handler(w, httptest.NewRequest("GET", "/api/files/stream?path=bad.html", nil))
 	if w.Code != 415 {
 		t.Fatal("served HTML inline")

@@ -4,7 +4,7 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { InformationCircleIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { downloadBytes } from '@/lib/downloads'
-import { mediaDuration, mediaBitrate } from '@/lib/media-metadata'
+import { mediaDuration, mediaBitrate, subtitleLanguage } from '@/lib/media-metadata'
 import type { MediaMetadata as Metadata } from '@/lib/media-metadata'
 
 export function MediaMetadata({ path }: { path: string }) {
@@ -27,6 +27,15 @@ export function MediaMetadata({ path }: { path: string }) {
     {video && <><div><dt>Resolusi</dt><dd>{video.width && video.height ? `${video.width} × ${video.height}` : '—'}</dd></div><div><dt>FPS</dt><dd>{video.fps > 0 ? Number(video.fps.toFixed(2)) : '—'}</dd></div><div><dt>Codec video</dt><dd title={video.pixelFormat}>{video.codec?.toUpperCase() || '—'}</dd></div></>}
     <div><dt>Bitrate total</dt><dd>{mediaBitrate(data.bitRate)}</dd></div>
     <div className="media-metadata-audio"><dt>Audio</dt><dd>{data.audio.length ? data.audio.map((audio, index) => <span key={index}>{data.audio.length > 1 ? `${index + 1}. ` : ''}{audio.codec?.toUpperCase() || '—'}{audio.channels > 0 ? ` · ${audio.channels} ch` : ''}{audio.sampleRate > 0 ? ` · ${audio.sampleRate / 1000} kHz` : ''}{audio.bitRate > 0 ? ` · ${mediaBitrate(audio.bitRate)}` : ''}</span>) : 'Tanpa audio'}</dd></div>
+    {video && <div className="media-metadata-subtitles"><dt>Subtitle</dt><dd>
+      {data.subtitles?.length ? data.subtitles.map((track, index) => {
+        const codec = track.codec === 'subrip' ? 'SubRip' : track.codec === 'mov_text' ? 'Timed Text' : track.codec?.toUpperCase()
+        return <span key={index}>{[
+          `${index + 1}. ${subtitleLanguage(track.language)}`, track.title, codec,
+          track.default && 'Default', track.forced && 'Forced',
+        ].filter(Boolean).join(' · ')}</span>
+      }) : 'Tidak ada subtitle'}
+    </dd></div>}
   </dl>
 }
 

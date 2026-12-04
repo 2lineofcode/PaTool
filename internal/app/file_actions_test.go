@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,50 @@ func TestRemuxPreview(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("failed remux left a file: %v, %v", entries, err)
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+	for _, fixture := range []struct {
+		name, videoEncoder, audioEncoder string
+	}{
+		{"matroska.MKV", "libx264", "aac"},
+		{"web.webm", "libvpx", "libopus"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			source := filepath.Join(dir, fixture.name)
+			output := strings.TrimSuffix(fixture.name, filepath.Ext(fixture.name)) + "-preview.mp4"
+			if data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=64x64:d=1",
+				"-f", "lavfi", "-i", "sine=duration=1", "-c:v", fixture.videoEncoder, "-c:a", fixture.audioEncoder, source).CombinedOutput(); err != nil {
+				t.Fatal(err, string(data))
+			}
+			if result := remux(fixture.name); len(result.Completed) != 1 || result.Completed[0] != output {
+				t.Fatalf("preview failed: %+v", result)
+			}
+			file, err := os.Open(filepath.Join(dir, output))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			info, err := probeMediaFile(context.Background(), file)
+			if err != nil || info.Video == nil || info.Video.Codec != "h264" || len(info.Audio) != 1 || info.Audio[0].Codec != "aac" {
+				t.Fatal(info, err)
+			}
+			if fixture.videoEncoder == "libx264" {
+				hash := func(name string) []byte {
+					t.Helper()
+					data, err := exec.Command("ffmpeg", "-v", "error", "-i", name,
+						"-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "streamhash", "-").CombinedOutput()
+					if err != nil {
+						t.Fatal(err, string(data))
+					}
+					return data
+				}
+				if !bytes.Equal(hash(source), hash(file.Name())) {
+					t.Fatal("compatible streams were re-encoded")
+				}
+			}
+		})
 	}
 }
 

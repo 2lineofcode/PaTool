@@ -41,7 +41,7 @@ export function RecentJobs() {
   }, [])
 
   return <section className="home-detail" aria-labelledby="home-jobs">
-    <h2 id="home-jobs">Job terbaru</h2>
+    <header className="home-detail-heading"><h2 id="home-jobs">Job terbaru</h2></header>
     {error && <p className="home-message" role="status">Riwayat job belum bisa dimuat.</p>}
     {jobs?.map(job => <a className="home-job" href={`#${job.engine}`} key={`${job.engine}/${job.id}`}>
       <span className="app-icon" aria-hidden="true"><HugeiconsIcon icon={icons[job.engine]} size={18} /></span>

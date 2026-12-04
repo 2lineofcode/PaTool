@@ -11,9 +11,10 @@ import (
 )
 
 type outputConflict struct {
-	Code         string `json:"code"`
-	Path         string `json:"path"`
-	CanOverwrite bool   `json:"canOverwrite"`
+	Code         string   `json:"code"`
+	Path         string   `json:"path"`
+	CanOverwrite bool     `json:"canOverwrite"`
+	Paths        []string `json:"paths,omitempty"`
 }
 
 func (e *outputConflict) Error() string { return "Nama file hasil sudah digunakan." }
@@ -33,7 +34,7 @@ func selectOutput(root *os.Root, source, task, extension, policy string, occupie
 	canOverwrite := !occupied[name] && (os.IsNotExist(err) || info.Mode().IsRegular())
 	if occupied[name] || err == nil {
 		if policy == "ask" || !canOverwrite {
-			return "", &outputConflict{"output_exists", name, canOverwrite}
+			return "", &outputConflict{Code: "output_exists", Path: name, CanOverwrite: canOverwrite}
 		}
 	}
 	return name, nil

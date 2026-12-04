@@ -123,7 +123,7 @@ Whisper dan server llama.cpp memakai image upstream.
 
 ## Subtitle di Patool
 
-Halaman Subtitle dan context menu **Buat subtitle** di Files menerima video/audio dalam Downloads. Pilih bahasa sumber Auto/Jepang/English/Indonesia dan output SRT bahasa asli atau English. Output Indonesia tersedia untuk sumber Jepang, memakai bridge JP → Inggris (Whisper) → Indonesia (Hy-MT2-7B). Hy-MT2 menerjemahkan hingga 20 baris sekaligus dan memakai dua baris sebelumnya sebagai konteks. Timestamp berasal dari Whisper. Saat memuat model, llama.cpp menargetkan sisa VRAM 4 GiB dan menaruh sebagian layer di RAM bila perlu. Terjemahan bisa lebih lambat saat GPU dipakai bersama. Hy-MT2 melepas model dari GPU setelah 60 detik idle.
+Halaman Subtitle dan context menu **Buat subtitle** di Files menerima video/audio dalam Downloads. Pilih bahasa sumber Auto/Jepang/English/Indonesia dan output SRT bahasa asli atau English. Untuk sumber Jepang, **English + Indonesia** menyimpan dua SRT dari satu proses Whisper. Hy-MT2-7B menerjemahkan hasil Inggris hingga 20 baris sekaligus dan memakai dua baris sebelumnya sebagai konteks. Kedua file memakai timestamp dari Whisper. Saat memuat model, llama.cpp menargetkan sisa VRAM 4 GiB dan menaruh sebagian layer di RAM bila perlu. Terjemahan bisa lebih lambat saat GPU dipakai bersama. Hy-MT2 melepas model dari GPU setelah 60 detik idle.
 
 Patool memproses satu job Subtitle per giliran sesuai urutan submit. Antrean tersimpan saat browser ditutup atau PaTool direstart, dan job yang menunggu bisa dibatalkan. Media mulai dikirim ke Whisper secara streaming saat job mendapat giliran. UI menunjukkan progres pengiriman, lalu status pemrosesan. Service Whisper menjalankan model `ASR_MODEL` dengan faster-whisper pada CUDA float16.
 
@@ -159,7 +159,7 @@ Ikon info di samping tombol pilih file, atau **Video info** di context menu vide
 
 ### Konfirmasi aksi
 
-Cancel Compress/Kiyo, cancel upload, hapus riwayat satuan/semua selesai, dan hapus preset meminta konfirmasi. Dialog menjelaskan dampaknya; Batal/Escape tidak menjalankan aksi, tombol dikunci saat permintaan berlangsung. Hapus semua selesai mengunci daftar ID saat dialog dibuka, sehingga job yang baru selesai sesudahnya tidak ikut terhapus. Hapus file/folder tetap menggunakan satu dialog Delete permanen yang sudah ada. Tombol Batal untuk menutup form atau membatalkan seleksi tidak memunculkan konfirmasi tambahan.
+Cancel Compress/Kiyo, cancel upload, hapus riwayat satuan/semua selesai, dan hapus preset meminta konfirmasi. Dialog menjelaskan dampaknya; Batal/Escape tidak menjalankan aksi, tombol dikunci saat permintaan berlangsung. Hapus semua selesai mengunci daftar ID saat dialog dibuka, sehingga job yang baru selesai sesudahnya tidak ikut terhapus. Delete memindahkan file dan folder ke Trash setelah konfirmasi. Tombol Batal untuk menutup form atau membatalkan seleksi tidak memunculkan konfirmasi tambahan.
 
 ### Bandingkan video
 
@@ -215,9 +215,11 @@ Container menggunakan mount read-only `/proc/stat`, `/proc/meminfo`, dan folder 
 
 Panel Files mengelola folder `DOWNLOADS_DIR` (default `.appdata/downloads`) dengan mode Tree / Grid / List. Pilihan mode disimpan di browser. Single-click memilih item, double-click membuka folder, video membuka player, file lain membuka Info, Ctrl/Cmd-click atau checkbox menambah pilihan, Shift-click memilih rentang, Ctrl/Cmd+A memilih item yang terlihat, F2 rename, Delete membuka konfirmasi. Tree memuat subfolder ketika diperluas.
 
-Klik kanan atau toolbar: Info, Rename, Download, Delete. Rename hanya untuk satu item dan tidak menimpa nama yang sudah ada. Delete **permanen**, termasuk seluruh isi folder; ada dialog konfirmasi dan tidak ada trash/undo. Download multi-item atau folder menghasilkan ZIP (tanpa kompresi ulang video), maksimal 100 pilihan / 10000 entri arsip. File besar mendukung HTTP Range pada download tunggal. Nama, ukuran file, path, dan tanggal tersedia di Info; ukuran folder tidak dihitung rekursif.
+Klik kanan atau toolbar: Info, Rename, Download, Delete. Rename hanya untuk satu item dan tidak menimpa nama yang sudah ada. Delete memindahkan pilihan beserta isi folder ke Trash setelah konfirmasi. Download multi-item atau folder menghasilkan ZIP (tanpa kompresi ulang video), maksimal 100 pilihan / 10000 entri arsip. File besar mendukung HTTP Range pada download tunggal. Nama, ukuran file, path, dan tanggal tersedia di Info; ukuran folder tidak dihitung rekursif.
 
-API `GET /api/files`, `GET /api/files/download`, `GET /api/files/archive`, dan `POST /api/files/action`, dan `POST /api/files/upload` membatasi path di Downloads melalui `os.Root`. Rename memakai renameat2 NOREPLACE; operasi tulis menolak request browser lintas origin. Multi-delete melaporkan hasil tiap item sehingga kegagalan sebagian terlihat. Symlink dan file tersembunyi tidak ditampilkan. New Folder membuat folder di lokasi yang sedang dibuka. Rename mendukung file maupun folder. Upload mendukung beberapa file dengan progres per file dan Cancel; setiap file dikirim streaming ke file sementara tersembunyi lalu di-rename secara atomik setelah lengkap. Nama yang bentrok ditolak, tidak menimpa data lama. Upload dibatasi 100 GiB per request (UI mengirim satu file per request); pembatalan menghapus file sementara, sedangkan upload yang sudah selesai tetap tersimpan. Pemindahan file antar-folder belum tersedia.
+API `GET /api/files`, `GET /api/files/download`, `GET /api/files/archive`, dan `POST /api/files/action`, dan `POST /api/files/upload` membatasi path di Downloads melalui `os.Root`. Rename memakai renameat2 NOREPLACE; operasi tulis menolak request browser lintas origin. Multi-delete melaporkan hasil tiap item sehingga kegagalan sebagian terlihat. Symlink dan file tersembunyi tidak ditampilkan. New Folder membuat folder di lokasi yang sedang dibuka. Rename mendukung file maupun folder. Upload mendukung beberapa file dengan progres per file dan Cancel; setiap file dikirim streaming ke file sementara tersembunyi lalu di-rename secara atomik setelah lengkap. Nama yang bentrok ditolak, tidak menimpa data lama. Upload dibatasi 100 GiB per request (UI mengirim satu file per request); pembatalan menghapus file sementara, sedangkan upload yang sudah selesai tetap tersimpan. Gunakan Cut lalu Paste, atau seret pilihan ke folder tujuan untuk memindahkan file di Downloads.
+
+**Trash** di toolbar Files menampilkan lokasi asal dan jadwal penghapusan. Pulihkan mengembalikan item ke lokasi asal dan menawarkan nama baru jika ada bentrok. Penyimpanan Trash dan jadwal 72 jam bertahan setelah restart. PaTool membersihkan item kedaluwarsa saat mulai berjalan dan setiap menit, sehingga ruang disk baru bebas setelah pembersihan.
 
 Container berjalan sebagai `PATOOL_UID`/`PATOOL_GID` dengan mount Downloads read-write, tanpa privileged mode atau Docker socket. Panel file melakukan scroll di dalam area kerjanya, desktop-only.
 
@@ -227,7 +229,7 @@ Tes upload/mkdir: `go test -race ./...` mencakup direktori baru, rename folder t
 
 ## Video preview
 
-Video.js 8 dimuat saat player dibuka. Double-click MP4/M4V/WebM/MOV/OGV atau gunakan context menu Play video. Endpoint `GET /api/files/stream` membatasi path pada Downloads, hanya menyajikan ekstensi video yang didukung, dan memakai HTTP Range untuk seeking. Tidak ada transcoding; dukungan codec tergantung browser.
+Video.js 8 dimuat saat player dibuka. Double-click MP4/M4V/MKV/WebM/MOV/OGV atau gunakan context menu Play video. Endpoint `GET /api/files/stream` membatasi path pada Downloads, menyajikan format yang didukung, dan memakai HTTP Range untuk seeking. Video diputar langsung dari file asli. Dukungan format dan codec tergantung browser.
 
 Subtitle dapat dipilih dari SRT/VTT di folder video yang sama atau melalui Load SRT / VTT dari komputer (maksimal 5 MiB, teks UTF-8). SRT dikonversi ke WebVTT di browser; file asli tidak diubah/diupload. Menu subtitle juga menyediakan Tanpa subtitle. Player dan object URL dibersihkan ketika dialog ditutup. Tes converter: `node web/tests/subtitles.test.ts`.
 

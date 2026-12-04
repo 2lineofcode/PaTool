@@ -10,12 +10,14 @@ import { isSubtitleMedia } from '@/lib/subtitle-jobs'
 import { isCompressVideo } from '@/lib/compression'
 import { videoType } from '@/lib/subtitles'
 import { MediaMetadata } from '@/components/media-metadata'
+import { FileTrash } from '@/components/file-trash'
 import { SubtitleViewer } from '@/components/subtitle-viewer'
 import { Input } from '@/components/ui/input'
 import { fileKind, fileShortcut, isRestorePhoto, matchesFile, selectFiles, topLevelPaths, parseFileView, pathsToMove } from '@/lib/file-selection'
 import type { FileFilter, FileView } from '@/lib/file-selection'
 
 const VideoPreview = lazy(() => import('@/components/video-preview').then(module => ({ default: module.VideoPreview })))
+const VideoComparison = lazy(() => import('@/components/video-comparison').then(module => ({ default: module.VideoComparison })))
 
 const fileIcons = {
   folder: FolderOpenIcon,
@@ -34,7 +36,7 @@ const fileIcons = {
 type Entry = { name: string; directory: boolean; size: number; modified: string; complete?: boolean }
 type Item = Entry & { path: string }
 type ActionResult = { completed: string[]; failed: Record<string, string> }
-type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux'
+type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux' | 'embed-subtitle'
 const moveType = 'application/x-patool-move'
 const currentFolder = () => {
   const path = new URLSearchParams(location.search).get('folder')
@@ -48,8 +50,9 @@ type Marquee = { pointer: number; start: Point; end: Point; initial: string[]; a
 function dropFolder(target: EventTarget | null) {
   return target instanceof Element ? target.closest<HTMLElement>('[data-drop-folder]')?.dataset.dropFolder : undefined
 }
-async function fileAction(action: FileAction, paths: string[], details?: { name: string } | { destination: string }): Promise<ActionResult> {
+async function fileAction(action: FileAction, paths: string[], details?: { name: string } | { destination: string } | { overwrite: true }): Promise<ActionResult> {
   const response = await fetch('/api/files/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, paths, ...details }) })
+  if (action === 'embed-subtitle' && response.status === 400) throw new Error((await response.text()).trim())
   if (!response.ok) throw new Error(`Operasi gagal (${response.status}). Refresh lalu coba lagi.`)
   return response.json()
 }
@@ -215,9 +218,12 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const [cutPaths, setCutPaths] = useState<string[]>([])
   const [dragPaths, setDragPaths] = useState<string[]>([])
   const [dropTarget, setDropTarget] = useState<string>()
-  const [modal, setModal] = useState<'info' | 'rename' | 'delete' | 'mkdir' | ReturnType<typeof previewMode> | 'media-info' | 'preview-copy' | null>(null)
+  const [fileModal, setModal] = useState<'info' | 'rename' | 'delete' | 'mkdir' | 'trash' | ReturnType<typeof previewMode> | 'media-info' | 'preview-copy' | 'embed-subtitle' | null>(null)
+  const [comparisonFiles, setComparisonFiles] = useState<[Item, Item] | null>(null)
+  const modal = comparisonFiles ? 'compare' : fileModal
   const isFilePreview = modal === 'video' || modal === 'image' || modal === 'subtitle' || modal === 'text'
   const [name, setName] = useState('')
+  const [overwriteVideo, setOverwriteVideo] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
@@ -228,6 +234,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const fileArea = useRef<HTMLDivElement>(null)
   const keyboardFolderFocus = useRef<{ folder: string; item?: string } | null>(null)
   const dialogTrigger = useRef<HTMLElement | null>(null)
+  const cancelTrash = useRef<HTMLButtonElement>(null)
+  const confirmTrash = useRef<HTMLButtonElement>(null)
   const columns = view === 'columns' && !search.trim()
   useEffect(() => {
     if (columns && container.current) container.current.scrollLeft = container.current.scrollWidth
@@ -236,14 +244,19 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const listed = useRef({ folder, search, revision })
   const listingRevision = revision + uploadRevision
   const chosen = selected.map(path => known.current.get(path)).filter((item): item is Item => !!item)
+  const canCompare = selected.length === 2 && chosen.length === 2 && chosen.every(item => !item.directory && videoType(item.name))
+  const muxVideos = chosen.filter(item => !item.directory && /\.(mp4|mkv)$/i.test(item.name))
+  const muxSubtitles = chosen.filter(item => !item.directory && /\.srt$/i.test(item.name))
+  const canEmbed = muxVideos.length === 1 && muxSubtitles.length > 0 && selected.length === muxSubtitles.length + 1
   const infoMode = selected.length === 1 && chosen[0] && !chosen[0].directory && isCompressVideo(chosen[0].name) ? 'media-info' : 'info'
   const chosenPreview = chosen.length === 1 && !chosen[0].directory ? previewMode(chosen[0]) : null
-  const previewSource = selected.length === 1 && chosen[0] && !chosen[0].directory && /\.mp4$/i.test(chosen[0].name) ? chosen[0] : undefined
+  const previewSource = selected.length === 1 && chosen[0] && fileKind(chosen[0]) === 'video' ? chosen[0] : undefined
   useEffect(() => {
     const pop = () => {
       const path = currentFolder()
       if (path !== listed.current.folder) { setEntries(null); setError('') }
       setFolder(path); setSearch(''); setSelected([]); anchor.current = ''
+      setComparisonFiles(null)
     }
     window.addEventListener('popstate', pop)
     return () => window.removeEventListener('popstate', pop)
@@ -378,14 +391,46 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     if (cancelled && drag.moved) setSelected(drag.initial)
     if (fileArea.current?.hasPointerCapture(drag.pointer)) fileArea.current.releasePointerCapture(drag.pointer)
   }
-  function showModal(value: 'info' | 'media-info' | 'rename' | 'delete' | 'mkdir') {
+  function restoreDialogFocus(event: Event) {
+    const trigger = dialogTrigger.current
+    dialogTrigger.current = null
+    if (!trigger) return
+    event.preventDefault()
+    const target = trigger.isConnected ? trigger : container.current?.closest<HTMLElement>('.file-context-area')
+    target?.focus({ preventScroll: true })
+  }
+  function showModal(value: 'info' | 'media-info' | 'rename' | 'delete' | 'mkdir' | 'embed-subtitle' | 'compare', trigger?: HTMLElement) {
     if (busy) return
+    if (value === 'delete') dialogTrigger.current = trigger ?? dialogTrigger.current ?? fileArea.current
+    if (value === 'compare') {
+      if (!canCompare) return
+      dialogTrigger.current = trigger ?? fileArea.current
+      setComparisonFiles([chosen[0], chosen[1]])
+      return
+    }
+    if (value === 'embed-subtitle') {
+      if (!canEmbed) return
+      if (selected.length > 100) { setActionError('Pilih maksimal 99 file SRT untuk satu video.'); return }
+      setActionError('')
+      setStatusMessage('')
+      setOverwriteVideo(false)
+      setName(muxVideos[0].name.replace(/\.(mp4|mkv)$/i, '-sub.$1'))
+      setModal(value)
+      return
+    }
     setActionError(''); setName(value === 'mkdir' ? '' : chosen[0]?.name ?? ''); setModal(value)
   }
-  async function mutate(action: 'rename' | 'delete' | 'mkdir') {
+  async function mutate(action: 'rename' | 'delete' | 'mkdir' | 'embed-subtitle') {
+    if (action === 'embed-subtitle' && !canEmbed) return
     setBusy(true); setActionError('')
     try {
-      const result = await fileAction(action, action === 'mkdir' ? [folder || '.'] : topLevelPaths(selected), action === 'delete' ? undefined : { name })
+      const paths = action === 'embed-subtitle' ? [muxVideos[0].path, ...muxSubtitles.map(item => item.path)]
+        : action === 'mkdir' ? [folder || '.'] : topLevelPaths(selected)
+      const details = action === 'embed-subtitle' && overwriteVideo ? { overwrite: true } as const
+        : action === 'delete' ? undefined : { name }
+      const result = await fileAction(action, paths, details)
+      if (action === 'embed-subtitle' && result.completed.length) setStatusMessage(`Subtitle berhasil ditanam di ${result.completed[0]}.`)
+      if (action === 'delete' && result.completed.length) setStatusMessage(`${result.completed.length} item dipindahkan ke Trash.`)
       if (result.completed.length) { setRevision(value => value + 1); setModal(null) }
       const message = failureMessage(result)
       if (message) setActionError(message)
@@ -463,7 +508,10 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     if (event.defaultPrevented || modal || event.repeat || event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(visiblePaths(event.currentTarget)) }
     if (event.key === 'Escape') setSelected([])
-    if (selected.length && event.key === 'Delete' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) { event.preventDefault(); showModal('delete') }
+    if (selected.length && event.key === 'Delete' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault()
+      showModal('delete', event.target instanceof HTMLElement ? event.target : undefined)
+    }
     if (selected.length === 1 && event.key === 'F2') { event.preventDefault(); showModal('rename') }
   }
   function navigateFiles(event: KeyboardEvent<HTMLDivElement>) {
@@ -602,6 +650,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         <ContextMenu.Item onSelect={() => showModal('info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Info file</ContextMenu.Item>
         <ContextMenu.Item disabled={selected.length !== 1} onSelect={() => showModal('rename')}><HugeiconsIcon icon={Edit02Icon} size={16} />{chosen.length === 1 && chosen[0].directory ? 'Rename folder' : 'Rename'}</ContextMenu.Item>
         <ContextMenu.Item disabled={busy} onSelect={cut}><HugeiconsIcon icon={ScissorsIcon} size={16} />Potong</ContextMenu.Item>
+        {active && canCompare && <ContextMenu.Item disabled={busy} onSelect={() => showModal('compare')}><HugeiconsIcon icon={Layers01Icon} size={16} />Bandingkan video</ContextMenu.Item>}
+        {active && canEmbed && <ContextMenu.Item disabled={busy} onSelect={() => showModal('embed-subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Tanam subtitle</ContextMenu.Item>}
         <ContextMenu.Item onSelect={download}><HugeiconsIcon icon={Download04Icon} size={16} />Download{selected.length > 1 ? ' ZIP' : ''}</ContextMenu.Item>
         <ContextMenu.Separator />
         <ContextMenu.Item className="destructive" onSelect={() => showModal('delete')}><HugeiconsIcon icon={Delete02Icon} size={16} />Delete</ContextMenu.Item>
@@ -691,6 +741,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     <div className="files-toolbar">
       <nav className="file-breadcrumb" aria-label="Lokasi folder">{breadcrumb('', 'Downloads')}{parts.map((part, index) => <span key={index}><span aria-hidden="true">/</span>{breadcrumb(parts.slice(0, index + 1).join('/'), part)}</span>)}</nav>
       <div className="header-actions">
+        <Button variant="outline" disabled={busy} onClick={event => { dialogTrigger.current = event.currentTarget; setModal('trash') }}><HugeiconsIcon icon={Delete02Icon} size={16} />Trash</Button>
         <Button variant="outline" disabled={busy} onClick={() => showModal('mkdir')}>New Folder</Button>
         <Button variant="outline" disabled={busy} onClick={() => uploadInput.current?.click()}>Upload</Button>
         <input ref={uploadInput} type="file" multiple hidden aria-label="Upload file" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; uploadFiles(files) }} />
@@ -710,8 +761,9 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal(infoMode)}>{infoMode === 'media-info' ? 'Video info' : 'Info'} <kbd aria-hidden="true">I</kbd></Button>
         <Button variant="ghost" size="sm" aria-keyshortcuts="R" disabled={selected.length !== 1} onClick={() => showModal('rename')}>Rename <kbd aria-hidden="true">R</kbd></Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={cut}>Potong</Button>
+        {canCompare && <Button variant="ghost" size="sm" disabled={busy} onClick={event => showModal('compare', event.currentTarget)}><HugeiconsIcon icon={Layers01Icon} size={16} />Bandingkan video</Button>}
         <Button variant="ghost" size="sm" aria-keyshortcuts="D" onClick={download}>Download <kbd aria-hidden="true">D</kbd></Button>
-        <Button variant="ghost" size="sm" aria-keyshortcuts="Meta+Backspace Meta+Delete" className="destructive" onClick={() => showModal('delete')}>Delete <kbd aria-hidden="true">⌘⌫</kbd></Button>
+        <Button variant="ghost" size="sm" aria-keyshortcuts="Meta+Backspace Meta+Delete" className="destructive" onClick={event => showModal('delete', event.currentTarget)}>Delete <kbd aria-hidden="true">⌘⌫</kbd></Button>
         {previewSource && <Button variant="ghost" size="sm" aria-keyshortcuts="Meta+C" disabled={busy} onClick={event => void repairPreview(event.currentTarget)}>Buat salinan preview <kbd aria-hidden="true">⌘C</kbd></Button>}
         <Button variant="ghost" size="sm" onClick={resetSelection}>Batal pilih</Button>
       </>}
@@ -761,17 +813,24 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         <ContextMenu.Item onSelect={() => setRevision(value => value + 1)}><HugeiconsIcon icon={RefreshIcon} size={16} />Refresh</ContextMenu.Item>
       </ContextMenu.Content></ContextMenu.Portal>
     </ContextMenu.Root>
-    <Dialog.Root open={modal !== null} onOpenChange={open => { if (!open && !busy) setModal(null) }}>
+    {comparisonFiles && <Suspense fallback={<p role="status">Memuat pembanding…</p>}>
+      <VideoComparison input={comparisonFiles[0].path} output={comparisonFiles[1].path} fileNames={[comparisonFiles[0].name, comparisonFiles[1].name]}
+        onClose={() => setComparisonFiles(null)} onCloseAutoFocus={restoreDialogFocus} />
+    </Suspense>}
+    <Dialog.Root open={fileModal !== null} onOpenChange={open => { if (!open && !busy) setModal(null) }}>
       <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className={`file-dialog ${isFilePreview ? `${modal}-dialog` : ''}`} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onPointerDownOutside={event => { if (busy) event.preventDefault() }}
-        onCloseAutoFocus={event => {
-          const trigger = dialogTrigger.current
-          dialogTrigger.current = null
-          if (!trigger) return
+        onOpenAutoFocus={event => {
+          if (modal !== 'delete' || !confirmTrash.current) return
           event.preventDefault()
-          const target = trigger.isConnected ? trigger : container.current?.closest<HTMLElement>('.file-context-area')
-          target?.focus({ preventScroll: true })
-        }}>
-        {modal === 'preview-copy' ? <>
+          confirmTrash.current.focus()
+        }}
+        onCloseAutoFocus={restoreDialogFocus}>
+        {modal === 'trash' ? <>
+          <Dialog.Title>Trash</Dialog.Title>
+          <Dialog.Description>Item dihapus permanen 3 hari setelah dipindahkan ke Trash.</Dialog.Description>
+          <FileTrash busy={busy} setBusy={setBusy} onRestore={() => setRevision(value => value + 1)} />
+          <div className="file-dialog-actions"><Dialog.Close asChild><Button type="button" variant="outline" disabled={busy}>Tutup</Button></Dialog.Close></div>
+        </> : modal === 'preview-copy' ? <>
           <Dialog.Title>Membuat salinan preview</Dialog.Title>
           <Dialog.Description className="break-all">{name}</Dialog.Description>
           <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -779,8 +838,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
             Sedang diproses…
           </div>
         </> : <>
-          <Dialog.Title>{modal === 'media-info' ? 'Video info' : isFilePreview ? chosen[0]?.name ?? 'Preview file' : modal === 'info' ? 'Info file' : modal === 'mkdir' ? 'New Folder' : modal === 'rename' ? chosen[0]?.directory ? 'Rename folder' : 'Rename' : 'Delete permanen'}</Dialog.Title>
-          <Dialog.Description className={modal === 'media-info' ? 'media-info-path' : isFilePreview ? 'sr-only' : undefined}>{modal === 'media-info' || isFilePreview ? `Downloads/${chosen[0]?.path ?? ''}` : modal === 'delete' ? `${topLevelPaths(selected).length} item beserta isinya akan dihapus permanen. Tidak bisa dibatalkan.` : modal === 'mkdir' ? 'Buat folder di lokasi yang sedang dibuka.' : modal === 'rename' ? chosen[0]?.directory ? 'Masukkan nama folder baru.' : 'Masukkan nama baru, termasuk ekstensi file.' : `${chosen.length} item dipilih.`}</Dialog.Description>
+          <Dialog.Title>{modal === 'embed-subtitle' ? 'Tanam subtitle' : modal === 'media-info' ? 'Video info' : isFilePreview ? chosen[0]?.name ?? 'Preview file' : modal === 'info' ? 'Info file' : modal === 'mkdir' ? 'New Folder' : modal === 'rename' ? chosen[0]?.directory ? 'Rename folder' : 'Rename' : 'Pindahkan ke Trash'}</Dialog.Title>
+          <Dialog.Description className={modal === 'media-info' ? 'media-info-path' : isFilePreview ? 'sr-only' : undefined}>{modal === 'media-info' || isFilePreview ? `Downloads/${chosen[0]?.path ?? ''}` : modal === 'delete' ? `${topLevelPaths(selected).length} item beserta isinya bisa dipulihkan dari Trash dalam 3 hari.` : modal === 'mkdir' ? 'Buat folder di lokasi yang sedang dibuka.' : modal === 'rename' ? chosen[0]?.directory ? 'Masukkan nama folder baru.' : 'Masukkan nama baru, termasuk ekstensi file.' : `${chosen.length} item dipilih.`}</Dialog.Description>
           {modal === 'media-info' && chosen[0] && <MediaMetadata key={chosen[0].path} path={chosen[0].path} />}
           {modal === 'video' && chosen[0] && <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview key={chosen[0].path} path={chosen[0].path} /></Suspense>}
           {modal === 'image' && chosen[0] && <ImagePreview key={chosen[0].path} item={chosen[0]} />}
@@ -788,9 +847,32 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           {modal === 'text' && chosen[0] && <TextPreview key={chosen[0].path} path={chosen[0].path} />}
           {modal === 'info' && <div className="file-info-list">{chosen.map(item => <dl key={item.path}><dt>Nama</dt><dd>{item.name}</dd><dt>Path</dt><dd>Downloads/{item.path}</dd><dt>Jenis</dt><dd>{item.directory ? 'Folder' : 'File'}</dd><dt>Ukuran</dt><dd>{item.directory ? '—' : size(item.size)}</dd><dt>Diubah</dt><dd>{new Date(item.modified).toLocaleString('id-ID')}</dd></dl>)}</div>}
           {(modal === 'rename' || modal === 'mkdir') && <form id="rename-file" onSubmit={event => { event.preventDefault(); void mutate(modal) }}><label htmlFor="new-file-name">Nama</label><Input autoFocus id="new-file-name" value={name} disabled={busy} onChange={event => setName(event.target.value)} required /></form>}
+          {modal === 'embed-subtitle' && canEmbed && <>
+            <dl className="media-metadata">
+              <div><dt>Video</dt><dd>{muxVideos[0].name}</dd></div>
+              <div><dt>Subtitle ({muxSubtitles.length})</dt><dd><ul className="max-h-40 space-y-1 overflow-y-auto">{muxSubtitles.map(item => <li key={item.path} title={item.path}>{item.name}</li>)}</ul></dd></div>
+            </dl>
+            <form id="embed-subtitle" onSubmit={event => { event.preventDefault(); void mutate('embed-subtitle') }}>
+              <label htmlFor="subtitle-output">Nama file hasil</label>
+              <Input autoFocus id="subtitle-output" value={overwriteVideo ? muxVideos[0].name : name} disabled={busy || overwriteVideo} onChange={event => setName(event.target.value)} required />
+            </form>
+            {busy && <p role="status">Sedang menanam subtitle…</p>}
+          </>}
           {modal === 'delete' && <ul className="delete-file-list">{topLevelPaths(selected).map(path => <li key={path}>{path}</li>)}</ul>}
           {actionError && <p className="destructive" role="alert">{actionError}</p>}
-          {(!isFilePreview || modal === 'subtitle') && <div className="file-dialog-actions"><Button variant="outline" disabled={busy} onClick={() => setModal(null)}>{modal === 'media-info' || modal === 'info' || modal === 'subtitle' ? 'Tutup' : 'Batal'}</Button>{(modal === 'rename' || modal === 'mkdir') && <Button type="submit" form="rename-file" disabled={busy || !name.trim()}>{busy ? 'Menyimpan…' : modal === 'mkdir' ? 'Buat folder' : 'Simpan'}</Button>}{modal === 'delete' && <Button variant="destructive" disabled={busy} onClick={() => void mutate('delete')}>{busy ? 'Menghapus…' : 'Delete permanen'}</Button>}</div>}
+          {(!isFilePreview || modal === 'subtitle') && <div className="file-dialog-actions" onKeyDown={event => {
+            if (modal !== 'delete' || busy || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+            event.preventDefault()
+            const target = event.key === 'ArrowLeft' ? cancelTrash.current : confirmTrash.current
+            target?.focus()
+          }}>
+            {modal === 'embed-subtitle' && <label className="mr-auto flex items-center gap-2 text-sm"><input type="checkbox" checked={overwriteVideo} disabled={busy} onChange={event => { setOverwriteVideo(event.target.checked); setActionError('') }} />Timpa video asli</label>}
+            <Button ref={modal === 'delete' ? cancelTrash : undefined} type="button" variant="outline" disabled={busy} onClick={() => setModal(null)}>{modal === 'media-info' || modal === 'info' || modal === 'subtitle' ? 'Tutup' : 'Batal'}</Button>
+            {(modal === 'rename' || modal === 'mkdir') && <Button type="submit" form="rename-file" disabled={busy || !name.trim()}>{busy ? 'Menyimpan…' : modal === 'mkdir' ? 'Buat folder' : 'Simpan'}</Button>}
+            {modal === 'embed-subtitle' && <Button type="submit" form="embed-subtitle" variant={overwriteVideo ? 'destructive' : 'default'} disabled={busy || (!overwriteVideo && !name.trim())}>{overwriteVideo ? 'Tanam & timpa' : 'Tanam subtitle'}</Button>}
+            {modal === 'delete' && <Button ref={confirmTrash} type="button" variant="destructive" disabled={busy} onClick={() => void mutate('delete')}>{busy ? 'Memindahkan…' : 'Pindahkan ke Trash'}</Button>}
+          </div>}
           <Dialog.Close asChild><button type="button" className="file-dialog-close" aria-label="Tutup dialog" disabled={busy}><HugeiconsIcon icon={Cancel01Icon} size={18} /></button></Dialog.Close>
         </>}
       </Dialog.Content></Dialog.Portal>
