@@ -1,0 +1,68 @@
+import type { CompressionOptions } from '@/lib/compression'
+
+export const workflowKinds = ['input', 'kiyo', 'compress', 'subtitle'] as const
+export type WorkflowKind = typeof workflowKinds[number] | 'sink'
+export type WorkflowPort = 'video' | 'subtitle'
+export type WorkflowSettings = {
+  path?: string
+  model?: string
+  sensitivity?: string
+  max1080?: boolean
+  compression?: CompressionOptions
+  language?: string
+  mode?: string
+  folder?: string
+  name?: string
+}
+export type WorkflowNode = {
+  id: string
+  kind: WorkflowKind
+  position: { x: number; y: number }
+  settings: WorkflowSettings
+}
+export type WorkflowEdge = { source: string; target: string; port: WorkflowPort }
+export type WorkflowDefinition = { name: string; nodes: WorkflowNode[]; edges: WorkflowEdge[] }
+export type WorkflowStep = {
+  status: 'submitting' | 'running' | 'done' | 'failed' | 'blocked'
+  jobId?: string
+  jobStatus?: string
+  phase?: string
+  progress?: number
+  video?: string
+  subtitle?: string
+  englishSubtitle?: string
+  outputs?: string[]
+  error?: string
+}
+export type WorkflowRun = {
+  status: 'running' | 'done' | 'failed' | 'blocked'
+  target?: string
+  definition: WorkflowDefinition
+  steps: Record<string, WorkflowStep>
+  startedAt: number
+  finishedAt?: number
+  failedNode?: string
+  outputs?: string[]
+}
+export type WorkflowRecord = { id: string; version: number; definition: WorkflowDefinition; run?: WorkflowRun }
+
+export function workflowRunNodes(run: WorkflowRun) {
+  return run.target ? run.definition.nodes.filter(node => node.id === run.target) : run.definition.nodes
+}
+
+export const workflowStatus = { running: 'Berjalan', done: 'Selesai', failed: 'Gagal', blocked: 'Perlu dicek', submitting: 'Mengirim' }
+export function workflowStepActive(step?: WorkflowStep) {
+  return (step?.status === 'running' || step?.status === 'submitting') && step.jobStatus?.toLowerCase() !== 'queued'
+}
+export const workflowLabels: Record<WorkflowKind, string> = {
+  input: 'Input Source', kiyo: 'Kiyo / LTX', compress: 'Compress', subtitle: 'Subtitle', sink: 'Sink Output',
+}
+
+export async function workflowRequest<T>(path = '', method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch('/api/workflows' + path, {
+    method, cache: 'no-store', signal,
+    ...(data === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
+  })
+  if (!response.ok) throw new Error((await response.text()).trim() || 'Workflow tidak bisa dimuat.')
+  return response.json() as Promise<T>
+}

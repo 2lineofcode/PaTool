@@ -1,4 +1,4 @@
-const stages: Record<string, string> = {
+export const kiyoProgressLabels: Record<string, string> = {
   preparing: 'Persiapan model',
   detect: 'Deteksi',
   ltx: 'Restorasi LTX',
@@ -15,7 +15,7 @@ export function parseKiyoProgress(log: string) {
     if (percent > 100) continue
     const eta = /,\s*(\d+(?:\.\d+)?)\s+min left/.exec(match[3])
     const fps = /,\s*(\d+(?:\.\d+)?)\s+fps/.exec(match[3])
-    latest = { stage: match[1], label: stages[match[1]], percent,
+    latest = { stage: match[1], label: kiyoProgressLabels[match[1]], percent,
       etaMinutes: eta ? Number(eta[1]) : undefined, etaInPass: match[3].includes('in this pass'),
       fps: fps ? Number(fps[1]) : undefined }
   }

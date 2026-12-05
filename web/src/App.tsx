@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon, PaintBoardIcon, Key01Icon } from '@hugeicons/core-free-icons'
+import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon, PaintBoardIcon, Key01Icon, GitBranchIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuPortal, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu'
@@ -25,6 +25,7 @@ import { useTheme } from '@/lib/use-theme'
 import type { JobActivity } from '@/components/home-dashboard'
 import { parsePage } from '@/lib/navigation'
 
+const WorkflowPage = lazy(() => import('@/components/workflow-page'))
 const HostTerminal = lazy(() => import('@/components/host-terminal'))
 
 type Service = { id: string; name: string; online: boolean; version?: string; queueEnabled?: boolean }
@@ -38,6 +39,7 @@ const navigation = [
   { id: 'kiyo', name: 'Kiyo / LTX', icon: Video01Icon },
   { id: 'keep', name: 'Restorasi wajah', icon: UserCircleIcon },
   { id: 'files', name: 'Files', icon: FolderOpenIcon },
+  { id: 'workflow', name: 'Workflow', icon: GitBranchIcon },
 ] as const
 
 
@@ -67,7 +69,10 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
     setTerminalHost(host)
   }, [terminalHost])
   const [hash, setHash] = useState(() => location.hash)
+  const [workflowTitle, setWorkflowTitle] = useState<{ hash: string; name: string }>()
   const page = parsePage(hash)
+  const workflowName = page === 'workflow' && workflowTitle?.hash === hash ? workflowTitle.name : undefined
+  const updateWorkflowTitle = useCallback((name: string) => setWorkflowTitle({ hash, name }), [hash])
   useEffect(() => {
     if (window.matchMedia('(max-width: 800px), (max-width: 950px) and (max-height: 520px) and (hover: none)').matches) window.scrollTo(0, 0)
   }, [page])
@@ -148,7 +153,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
         <nav aria-label="Menu utama">{navigation.map(item => {
           const activity = activeJobs?.[item.id]
           const count = activity?.active ?? 0
-          const label = count ? `${item.name} · ${count} job aktif` : item.name
+          const label = count ? `${item.name} · ${count} ${item.id === 'workflow' ? 'workflow berjalan' : 'job aktif'}` : item.name
           return <a key={item.id} href={'#' + item.id} aria-label={label} aria-current={page === item.id ? 'page' : undefined}>
             <HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" />
             {count > 0 && <Badge className={activity?.running ? 'nav-job-count nav-job-running' : 'nav-job-count'} aria-hidden="true">{count > 99 ? '99+' : count}</Badge>}
@@ -159,7 +164,14 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
       </aside>
       <div className="workspace-body">
         <header className="topbar">
-          <div className="page-title"><a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span><h1>{selected.name}</h1></div>
+          <nav className={workflowName ? 'page-title workflow-breadcrumb' : 'page-title'} aria-label="Breadcrumb">
+            <a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span>
+            {workflowName ? <>
+              <a href="#workflow" className="workflow-breadcrumb-link">Workflow</a>
+              <span className="title-divider workflow-breadcrumb-divider" aria-hidden="true">/</span>
+              <h1 title={workflowName} aria-current="page">{workflowName}</h1>
+            </> : <h1 aria-current="page">{selected.name}</h1>}
+          </nav>
           <div className="topbar-actions flex items-center gap-3">
             {gpuName && <GpuDialog name={gpuName} />}
             <DropdownMenu>
@@ -227,6 +239,9 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
           {page === 'kiyo' && <KiyoPanel workerOnline={kiyo?.online} queueEnabled={kiyo?.queueEnabled === true} />}
           {page === 'keep' && <KiyoPanel key="keep" restore workerOnline={all.find(service => service.id === 'restore')?.online} />}
           {page === 'log' && <JobLogPage key={hash} query={hash.split('?')[1] ?? ''} />}
+          {page === 'workflow' && <Suspense fallback={<p role="status">Memuat Workflow…</p>}>
+            <WorkflowPage key={hash} query={hash.split('?')[1] ?? ''} onNameChange={updateWorkflowTitle} />
+          </Suspense>}
           {page === 'files' && <FileExplorer enqueueUpload={uploads.enqueue} uploadRevision={uploads.revision} />}
         </main>
         <ServerFooter />

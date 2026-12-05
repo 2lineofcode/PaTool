@@ -44,7 +44,7 @@ export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, s
     return () => { controller.abort(); clearTimeout(timer) }
   }, [])
 
-  const queues = activity && Object.values(activity)
+  const queues = activity && Object.entries(activity).flatMap(([engine, queue]) => engine === 'workflow' ? [] : [queue])
   const cards = [
     { label: 'Job selesai', value: today?.completed, icon: CheckmarkCircle02Icon, detail: 'Hari ini · WIB', tone: 'positive' },
     { label: 'Sedang berjalan', value: queues?.reduce((total, queue) => total + queue.running, 0), icon: Activity01Icon, tone: 'active' },

@@ -352,6 +352,10 @@ func NewAuthenticatedServer(dist fs.FS, directory string) (*http.Server, error) 
 		a.db.Close()
 		return nil, err
 	}
+	if err := (workflowStore{db: a.db}).init(); err != nil {
+		a.db.Close()
+		return nil, err
+	}
 	subtitle := newSubtitleJobs("/host/disk", "http://whisper:9000", "http://subtitles:9001")
 	if err := subtitle.restore(history); err != nil {
 		a.db.Close()

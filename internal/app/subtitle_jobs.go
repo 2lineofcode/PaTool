@@ -244,6 +244,11 @@ func (s *subtitleJobs) cancel(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
+func validSubtitleOptions(language, mode string) bool {
+	return (language == "auto" || language == "ja" || language == "en" || language == "id") &&
+		(mode == "original" || mode == "en" || (mode == "id" && language == "ja"))
+}
+
 func (s *subtitleJobs) handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == "GET" {
@@ -265,8 +270,7 @@ func (s *subtitleJobs) handler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Permintaan tidak valid.", 400)
 		return
 	}
-	languages := map[string]bool{"auto": true, "ja": true, "en": true, "id": true}
-	if !languages[input.Language] || (input.Mode != "original" && input.Mode != "en" && input.Mode != "id") || (input.Mode == "id" && input.Language != "ja") {
+	if !validSubtitleOptions(input.Language, input.Mode) {
 		http.Error(w, "Pilihan bahasa/output tidak valid. JP → ID memerlukan sumber Jepang.", 400)
 		return
 	}

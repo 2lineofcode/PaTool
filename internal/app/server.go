@@ -77,6 +77,9 @@ func newServer(dist fs.FS, history *jobHistory, logDirectory string, subtitle *s
 	mux.HandleFunc("GET /api/files/stream", filesHandler("/host/disk", "stream"))
 	mux.HandleFunc("GET /api/files/text", filesHandler("/host/disk", "text"))
 	mux.HandleFunc("GET /api/files/download", filesHandler("/host/disk", "download"))
+	if history != nil {
+		(workflowStore{db: history.db, directory: "/host/disk", jobs: mux}).register(ctx, mux)
+	}
 	gpuName := detectGPUName()
 	mux.HandleFunc("GET /api/metrics", metricsHandler(gpuName))
 	mux.HandleFunc("GET /api/services", statusHandler(services, "/host/disk"))

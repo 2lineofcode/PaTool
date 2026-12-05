@@ -8,7 +8,7 @@ import { downloadBytes } from '@/lib/downloads'
 import { mediaDuration, mediaBitrate, mediaResolution, subtitleLanguage, videoSummary } from '@/lib/media-metadata'
 import type { MediaMetadata as Metadata } from '@/lib/media-metadata'
 
-export function MediaMetadata({ path, summary = false }: { path: string; summary?: boolean }) {
+export function MediaMetadata({ path, summary = false, compact = false }: { path: string; summary?: boolean; compact?: boolean }) {
   const [result, setResult] = useState<{ path: string; data?: Metadata; error?: string } | null>(null)
   const [reload, setReload] = useState(0)
   useEffect(() => {
@@ -20,6 +20,17 @@ export function MediaMetadata({ path, summary = false }: { path: string; summary
       .catch(e => { if (!controller.signal.aborted) setResult({ path, error: e.message }) })
     return () => controller.abort()
   }, [path, reload])
+  if (compact) {
+    if (!result || result.path !== path) return <p className="workflow-node-hint">Membaca metadata…</p>
+    if (!result.data) return <p className="workflow-node-hint">Metadata tidak tersedia</p>
+    const { video, bitRate, size } = result.data
+    return <dl className="workflow-node-facts" aria-label="Metadata video">
+      <div><dt>Codec</dt><dd>{video?.codec?.toUpperCase() || '—'}</dd></div>
+      <div><dt>Resolusi</dt><dd>{mediaResolution(video)}</dd></div>
+      <div><dt>Bitrate</dt><dd>{mediaBitrate(bitRate)}</dd></div>
+      <div><dt>Ukuran</dt><dd>{downloadBytes(size)}</dd></div>
+    </dl>
+  }
   if (!result || result.path !== path) return <p className="compress-hint" role="status">Membaca metadata…</p>
   if (summary) return result.data
     ? <div className="job-detail shrink-0" role="status" aria-label="Ringkasan video" title={`Downloads/${path}`}>

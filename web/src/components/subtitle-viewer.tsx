@@ -2,18 +2,23 @@ import { useEffect, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { parseSubtitleCues } from '@/lib/subtitles'
 
-export function SubtitleViewer({ path, size }: { path: string; size: number }) {
+const maxPreviewSize = 5 * 1024 * 1024
+
+export function SubtitleViewer({ path, size }: { path: string; size?: number }) {
   const [cues, setCues] = useState<ReturnType<typeof parseSubtitleCues> | null>(null)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     async function load() {
-      if (size > 5 * 1024 * 1024) throw new Error('Batas preview subtitle 5 MiB.')
-      const response = await fetch(`/api/files/download?${new URLSearchParams({ path })}`, { signal: controller.signal })
+      if (size !== undefined && size > maxPreviewSize) throw new Error('Batas preview subtitle 5 MiB.')
+      const response = await fetch(`/api/files/download?${new URLSearchParams({ path })}`, {
+        signal: controller.signal,
+        headers: size === undefined ? { Range: `bytes=0-${maxPreviewSize}` } : undefined,
+      })
       if (!response.ok) throw new Error('Subtitle tidak bisa dibuka.')
       const blob = await response.blob()
-      if (blob.size > 5 * 1024 * 1024) throw new Error('Batas preview subtitle 5 MiB.')
+      if (blob.size > maxPreviewSize) throw new Error('Batas preview subtitle 5 MiB.')
       const result = parseSubtitleCues(await blob.text())
       if (!controller.signal.aborted) setCues(result)
     }

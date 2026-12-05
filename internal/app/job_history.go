@@ -174,7 +174,8 @@ func (h *jobHistory) activeHandler(w http.ResponseWriter, r *http.Request) {
 			(engine='subtitle' AND status IN ('queued','uploading','processing')) OR
 			(engine IN ('kiyo','keep') AND status IN ('queued','running','cancelling')) OR
 			(engine='compress' AND status IN ('QUEUED','RUNNING','PRE_PROCESSING','POST_PROCESSING'))
-		) GROUP BY engine`)
+		) GROUP BY engine
+		UNION ALL SELECT 'workflow', COUNT(*), COUNT(*), 0 FROM workflows WHERE running=1 HAVING COUNT(*) > 0`)
 	if err != nil {
 		http.Error(w, "Status job tidak tersedia.", http.StatusServiceUnavailable)
 		return

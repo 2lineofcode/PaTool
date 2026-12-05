@@ -20,6 +20,15 @@ func TestDashboardJobCounts(t *testing.T) {
 	if err := history.init(); err != nil {
 		t.Fatal(err)
 	}
+	workflows := workflowStore{db: auth.db}
+	if err := workflows.init(); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []workflowRecord{{ID: "running", Run: &workflowRun{Status: "running"}}, {ID: "draft"}} {
+		if err := workflows.write(context.Background(), &record); err != nil {
+			t.Fatal(err)
+		}
+	}
 	midnight := time.Date(2026, 12, 3, 17, 0, 0, 0, time.UTC)
 	for _, job := range []struct {
 		id, engine, status string
@@ -62,6 +71,9 @@ func TestDashboardJobCounts(t *testing.T) {
 		t.Fatal(response.Code, response.Body.String(), err)
 	}
 	if got := activity["kiyo"]; got.Active != 3 || got.Running != 2 || got.Queued != 1 {
+		t.Fatal(got)
+	}
+	if got := activity["workflow"]; got.Active != 1 || got.Running != 1 || got.Queued != 0 {
 		t.Fatal(got)
 	}
 }

@@ -7,19 +7,37 @@ export function JobLogPage({ query }: { query: string }) {
   const params = new URLSearchParams(query)
   const engine = params.get('engine')
   const id = params.get('id')
-  const panel = engine && Object.hasOwn(panels, engine) ? panels[engine as keyof typeof panels] : null
+  if (!engine || !Object.hasOwn(panels, engine) || !id) {
+    const panel = engine && Object.hasOwn(panels, engine) ? panels[engine as keyof typeof panels] : null
+    return <section aria-label="Log job">
+      <div className="compress-heading"><Button variant="outline" asChild><a href={panel ? `#${engine}` : '#home'}>Kembali ke {panel ?? 'Home'}</a></Button></div>
+      <p role="alert">Job tidak valid.</p>
+    </section>
+  }
+  return <section aria-label="Log job"><JobLog engine={engine as keyof typeof panels} id={id} showBack /></section>
+}
+
+export function JobLog({ engine, id, fallback, showBack = false }: {
+  engine?: keyof typeof panels; id?: string; fallback?: string; showBack?: boolean
+}) {
   const [log, setLog] = useState<string | null>(null)
+  const [missing, setMissing] = useState(!engine || !id)
   const [error, setError] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
   const logElement = useRef<HTMLPreElement>(null)
+  const content = missing && fallback ? fallback : log
 
   useEffect(() => {
-    if (!panel || !engine || !id) return
+    if (!engine || !id) return
     const controller = new AbortController()
     async function load() {
       try {
         const response = await fetch(`/api/job-history/${engine}/${encodeURIComponent(id!)}/log`, { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) throw new Error(response.status === 404 ? 'Log job tidak tersedia.' : 'Log gagal dimuat.')
+        if (response.status === 404) {
+          if (!controller.signal.aborted) setMissing(true)
+          return
+        }
+        if (!response.ok) throw new Error('Log gagal dimuat.')
         const content = await response.text()
         if (!controller.signal.aborted) setLog(content)
       } catch (e) {
@@ -28,13 +46,13 @@ export function JobLogPage({ query }: { query: string }) {
     }
     void load()
     return () => controller.abort()
-  }, [engine, id, panel])
+  }, [engine, id])
 
   async function copyLog() {
-    if (log === null) return
+    if (content === null) return
     try {
       if (navigator.clipboard) {
-        await navigator.clipboard.writeText(log)
+        await navigator.clipboard.writeText(content)
         setCopyStatus('Log disalin.')
         return
       }
@@ -55,15 +73,17 @@ export function JobLogPage({ query }: { query: string }) {
     setCopyStatus('Teks log dipilih. Gunakan menu Salin di perangkatmu.')
   }
 
-  return <section aria-label="Log job">
-    <div className="compress-heading">
-      <Button variant="outline" asChild><a href={panel ? `#${engine}` : '#home'}>Kembali ke {panel ?? 'Home'}</a></Button>
+  return <>
+    {(showBack || content !== null) && <div className="compress-heading">
+      {showBack && engine && <Button variant="outline" asChild><a href={`#${engine}`}>Kembali ke {panels[engine]}</a></Button>}
       <div className="job-log-actions flex items-center gap-3">
         <span role="status">{copyStatus}</span>
-        {log !== null && <Button variant="outline" onClick={() => void copyLog()}>Salin log</Button>}
+        {content !== null && <Button variant="outline" onClick={() => void copyLog()}>{missing ? 'Salin detail' : 'Salin log'}</Button>}
       </div>
-    </div>
-    {!panel || !id ? <p role="alert">Job tidak valid.</p> : error ? <p role="alert" className="destructive">{error}</p> : log === null ? <p role="status">Memuat log…</p> :
-      <pre ref={logElement} className="job-log" tabIndex={0} aria-label="Isi log">{log}</pre>}
-  </section>
+    </div>}
+    {missing && <p role="status" className="compress-hint">{fallback ? 'Log mesin tidak tersedia. Berikut detail yang tercatat di workflow.' : 'Log job tidak tersedia.'}</p>}
+    {error ? <p role="alert" className="destructive">{error}</p> : content !== null ?
+      <pre ref={logElement} className="job-log" tabIndex={0} aria-label={missing ? 'Detail kegagalan' : 'Isi log'}>{content}</pre> :
+      !missing && <p role="status">Memuat log…</p>}
+  </>
 }
