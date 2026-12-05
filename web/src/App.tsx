@@ -2,10 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon } from '@hugeicons/core-free-icons'
+import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon, PaintBoardIcon, Key01Icon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuPortal, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu'
 import { ServerFooter } from '@/components/server-footer'
 import { SettingsPanel } from '@/components/settings-panel'
 import { KiyoPanel } from '@/components/kiyo-panel'
@@ -19,6 +19,9 @@ import { JobLogPage } from '@/components/job-log-page'
 import { HomeDashboard } from '@/components/home-dashboard'
 import { TodoPanel } from '@/components/todo-panel'
 import { GpuDialog } from '@/components/gpu-dialog'
+import { PasswordDialog } from '@/components/password-dialog'
+import { ThemeMenuItems } from '@/components/theme-switch'
+import { useTheme } from '@/lib/use-theme'
 import type { JobActivity } from '@/components/home-dashboard'
 import { parsePage } from '@/lib/navigation'
 
@@ -40,7 +43,13 @@ const navigation = [
 
 export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   const [loggingOut, setLoggingOut] = useState(false)
+  const [theme, setTheme] = useTheme()
+  const [passwordOpen, setPasswordOpen] = useState(false)
   const menuTrigger = useRef<HTMLButtonElement>(null)
+  function restoreMenuFocus(event: Event) {
+    event.preventDefault()
+    menuTrigger.current?.focus()
+  }
   const [drawer, setDrawer] = useState<'terminal' | 'todo' | null>(null)
   const [todoBusy, setTodoBusy] = useState(false)
   const terminalOpen = drawer === 'terminal'
@@ -59,6 +68,9 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   }, [terminalHost])
   const [hash, setHash] = useState(() => location.hash)
   const page = parsePage(hash)
+  useEffect(() => {
+    if (window.matchMedia('(max-width: 800px), (max-width: 950px) and (max-height: 520px) and (hover: none)').matches) window.scrollTo(0, 0)
+  }, [page])
   const [keepBrowserConnected, setKeepBrowserConnected] = useStoredPreference('patool-keep-browser-connected', true)
   const [browserOpened, setBrowserOpened] = useState(page === 'download' && keepBrowserConnected)
   useEffect(() => {
@@ -148,15 +160,29 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
       <div className="workspace-body">
         <header className="topbar">
           <div className="page-title"><a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span><h1>{selected.name}</h1></div>
-          <div className="flex items-center gap-3">
+          <div className="topbar-actions flex items-center gap-3">
             {gpuName && <GpuDialog name={gpuName} />}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button ref={menuTrigger} variant="outline" size="icon-lg" aria-label="Aksi lainnya" title="Aksi lainnya"><HugeiconsIcon icon={MoreVerticalIcon} size={18} aria-hidden="true" /></Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (drawer) event.preventDefault() }}>
-                <DropdownMenuItem onSelect={() => setDrawer('terminal')}><HugeiconsIcon icon={TerminalIcon} aria-hidden="true" />Terminal</DropdownMenuItem>
+              <DropdownMenuContent align="end" className="min-w-40" onCloseAutoFocus={event => { if (drawer || passwordOpen) event.preventDefault() }}>
                 <DropdownMenuItem onSelect={() => setDrawer('todo')}><HugeiconsIcon icon={CheckListIcon} aria-hidden="true" />TODO</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><HugeiconsIcon icon={PaintBoardIcon} aria-hidden="true" />Tema</DropdownMenuSubTrigger>
+                  <DropdownMenuPortal>
+                    <DropdownMenuSubContent><ThemeMenuItems theme={theme} onThemeChange={setTheme} /></DropdownMenuSubContent>
+                  </DropdownMenuPortal>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem checked={keepBrowserConnected} onCheckedChange={setKeepBrowserConnected}>
+                  <HugeiconsIcon icon={ChromeIcon} aria-hidden="true" />Keep Browser
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setPasswordOpen(true)}><HugeiconsIcon icon={Key01Icon} aria-hidden="true" />Ganti Password</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setDrawer('terminal')}><HugeiconsIcon icon={TerminalIcon} aria-hidden="true" />Terminal</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" disabled={loggingOut} onSelect={async () => {
                   setLoggingOut(true)
@@ -171,13 +197,11 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onCloseAutoFocus={restoreMenuFocus} />
           <Dialog.Root open={drawer !== null} onOpenChange={open => { if (!open && (drawer !== 'todo' || !todoBusy)) setDrawer(null) }}>
             <Dialog.Portal>
               <Dialog.Overlay className="file-dialog-overlay" />
-              <Dialog.Content className={`fixed inset-y-0 right-0 z-[81] flex flex-col gap-4 border-l border-border bg-background p-5 shadow-xl ${terminalOpen ? 'w-[min(56rem,90vw)]' : 'w-[min(32rem,90vw)]'}`} aria-describedby={undefined} onCloseAutoFocus={event => {
-                event.preventDefault()
-                menuTrigger.current?.focus()
-              }} onEscapeKeyDown={event => {
+              <Dialog.Content className={`workspace-drawer fixed inset-y-0 right-0 z-[81] flex flex-col gap-4 border-l border-border bg-background p-5 shadow-xl ${terminalOpen ? 'w-[min(56rem,90vw)]' : 'w-[min(32rem,90vw)]'}`} aria-describedby={undefined} onCloseAutoFocus={restoreMenuFocus} onEscapeKeyDown={event => {
                 if (event.target instanceof HTMLElement && event.target.closest('.xterm')) event.preventDefault()
               }}>
                 <div className="flex items-center justify-between">
@@ -196,8 +220,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
         <main ref={main} tabIndex={-1} aria-label={selected.name}>
           {error && <div className="error" role="alert"><HugeiconsIcon icon={CancelCircleIcon} size={18} /><span>{error}</span><Button variant="ghost" onClick={() => void refresh()} disabled={refreshing}>Coba lagi</Button></div>}
           {page === 'home' && <HomeDashboard activity={activeJobs} services={data?.services} checkedAt={data?.checkedAt} downloadsBytes={data?.downloadsBytes} serviceError={!!error} />}
-          {/* Keep theme synchronization active on every page. */}
-          <div hidden={page !== 'settings'}><SettingsPanel active={page === 'settings'} keepBrowserConnected={keepBrowserConnected} onKeepBrowserConnectedChange={setKeepBrowserConnected} /></div>
+          {page === 'settings' && <SettingsPanel />}
           {(page === 'download' || (keepBrowserConnected && browserOpened)) && <div hidden={page !== 'download'}><DownloadPanel /></div>}
           {page === 'subtitle' && <SubtitlePanel />}
           {page === 'compress' && <CompressPanel />}

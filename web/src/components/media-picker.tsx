@@ -49,7 +49,7 @@ export function MediaPicker({ id, value, disabled, label, accepts, onChoose, sho
       ? <MediaMetadata key={value} path={value} summary />
       : <p className="compress-hint media-picker-path" title={`Downloads/${value}`}>Downloads/{value}</p>)}
     <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog media-picker-dialog">
-      <div><Dialog.Title>{label}</Dialog.Title><Dialog.Description className="compress-hint">Klik untuk memilih. Klik dua kali untuk membuka folder atau memilih file.</Dialog.Description></div>
+      <div><Dialog.Title>{label}</Dialog.Title><Dialog.Description className="compress-hint">Pilih item, lalu tekan Buka atau Pilih.</Dialog.Description></div>
       <div className="media-picker-location"><nav aria-label="Lokasi folder"><button type="button" onClick={() => navigate('')}>Downloads</button>{folder.split('/').filter(Boolean).map((name, index, parts) => <span key={index}> / <button type="button" onClick={() => navigate(parts.slice(0, index + 1).join('/'))}>{name}</button></span>)}</nav><Button type="button" variant="ghost" size="sm" disabled={!folder} onClick={() => navigate(parent(folder))}>Naik</Button></div>
       <Input aria-label="Cari file di folder" placeholder="Cari di folder ini…" value={query} onChange={event => setQuery(event.target.value)} />
       <div className="media-picker-list" aria-label="Daftar file" aria-busy={loading}>

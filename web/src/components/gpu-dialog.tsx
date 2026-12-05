@@ -46,8 +46,8 @@ export function GpuDialog({ name }: { name: string }) {
     }
   }}>
     <Dialog.Trigger asChild>
-      <Badge asChild variant="outline" className="h-7 gap-1.5 border-transparent bg-[#E2F4E7] px-2.5 text-sm font-semibold text-green-950 hover:border-green-700 focus-visible:ring-1 [&>svg]:size-3.5!">
-        <button type="button" aria-label={`Buka nvidia-smi untuk ${name}`}><HugeiconsIcon icon={GpuIcon} aria-hidden="true" />{name}</button>
+      <Badge asChild variant="outline" className="gpu-trigger h-7 gap-1.5 border-transparent bg-[#E2F4E7] px-2.5 text-sm font-semibold text-green-950 hover:border-green-700 focus-visible:ring-1 [&>svg]:size-3.5!">
+        <button type="button" aria-label={`Buka nvidia-smi untuk ${name}`}><HugeiconsIcon icon={GpuIcon} aria-hidden="true" /><span>{name}</span></button>
       </Badge>
     </Dialog.Trigger>
     <Dialog.Portal>

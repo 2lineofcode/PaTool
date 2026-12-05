@@ -52,13 +52,13 @@ export function JobLogPage({ query }: { query: string }) {
         return
       }
     }
-    setCopyStatus('Salin manual dengan Ctrl+C atau ⌘C.')
+    setCopyStatus('Teks log dipilih. Gunakan menu Salin di perangkatmu.')
   }
 
   return <section aria-label="Log job">
     <div className="compress-heading">
       <Button variant="outline" asChild><a href={panel ? `#${engine}` : '#home'}>Kembali ke {panel ?? 'Home'}</a></Button>
-      <div className="flex items-center gap-3">
+      <div className="job-log-actions flex items-center gap-3">
         <span role="status">{copyStatus}</span>
         {log !== null && <Button variant="outline" onClick={() => void copyLog()}>Salin log</Button>}
       </div>

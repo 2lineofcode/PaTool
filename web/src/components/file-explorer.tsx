@@ -786,7 +786,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         <Button variant="outline" disabled={busy} onClick={() => showModal('mkdir')}>New Folder</Button>
         <Button variant="outline" disabled={busy} onClick={() => uploadInput.current?.click()}>Upload</Button>
         <input ref={uploadInput} type="file" multiple hidden aria-label="Upload file" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; uploadFiles(files) }} />
-        <div className="file-view-switch" role="group" aria-label="Mode tampilan">{([{ id: 'tree', label: 'Tree', icon: FolderLibraryIcon }, { id: 'grid', label: 'Grid', icon: GridViewIcon }, { id: 'list', label: 'List', icon: ListViewIcon }, { id: 'columns', label: 'Columns', icon: Layout3ColumnIcon }] as const).map(mode => <Button key={mode.id} variant={view === mode.id ? 'secondary' : 'ghost'} aria-pressed={view === mode.id} title={mode.label} onClick={() => changeView(mode.id)}><HugeiconsIcon icon={mode.icon} size={16} />{mode.label}</Button>)}</div>
+        <div className="file-view-switch" role="group" aria-label="Mode tampilan">{([{ id: 'tree', label: 'Tree', icon: FolderLibraryIcon }, { id: 'grid', label: 'Grid', icon: GridViewIcon }, { id: 'list', label: 'List', icon: ListViewIcon }, { id: 'columns', label: 'Columns', icon: Layout3ColumnIcon }] as const).map(mode => <Button key={mode.id} variant={view === mode.id ? 'secondary' : 'ghost'} aria-pressed={view === mode.id} aria-label={mode.label} title={mode.label} onClick={() => changeView(mode.id)}><HugeiconsIcon icon={mode.icon} size={16} /><span>{mode.label}</span></Button>)}</div>
         <Button variant="ghost" size="icon" aria-label="Refresh file" title="Refresh file" onClick={() => setRevision(value => value + 1)}><HugeiconsIcon icon={RefreshIcon} size={18} /></Button>
       </div>
     </div>
@@ -799,6 +799,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       <span role="status">{dragPaths.length ? dropTarget === undefined ? `Seret ${dragPaths.length} item ke folder tujuan` : `Lepas untuk pindah ke ${folderLabel(dropTarget)}` : busy && !modal ? 'Memindahkan item…' : cutPaths.length ? `${cutPaths.length} item dipotong. Buka folder tujuan lalu tempel.` : selected.length ? `${selected.length} dipilih` : `${filtered.length} dari ${entries?.length ?? 0} item`}</span>
       {cutPaths.length > 0 && <><Button variant="outline" size="sm" disabled={!canPaste} onClick={() => void move(cutPaths, folder, true)}><HugeiconsIcon icon={ClipboardPasteIcon} size={16} />Tempel di sini</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => setCutPaths([])}>Batal potong</Button></>}
       {selected.length > 0 && <>
+        {selected.length === 1 && (chosen[0]?.directory || chosenPreview) &&
+          <Button className="file-open-touch" variant="outline" size="sm" onClick={event => openItem(chosen[0], event.currentTarget)}>{chosen[0].directory ? 'Buka folder' : 'Preview'}</Button>}
         <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal(infoMode)}>{infoMode === 'media-info' ? 'Video info' : 'Info'} <kbd aria-hidden="true">I</kbd></Button>
         <Button variant="ghost" size="sm" aria-keyshortcuts="R" disabled={selected.length !== 1} onClick={() => showModal('rename')}>Rename <kbd aria-hidden="true">R</kbd></Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={cut}>Potong</Button>

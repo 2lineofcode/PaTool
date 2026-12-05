@@ -26,7 +26,7 @@ export function SubtitleViewer({ path, size }: { path: string; size: number }) {
   return <div className="subtitle-viewer">
     <div className="subtitle-viewer-toolbar"><Input aria-label="Cari subtitle" placeholder="Cari subtitle…" value={search} onChange={event => setSearch(event.target.value)} /><span role="status">{filtered.length} / {cues.length} cue</span></div>
     <div className="subtitle-viewer-scroll" tabIndex={0} aria-label="Isi subtitle">
-      <table><thead><tr><th scope="col">#</th><th scope="col">Timestamp</th><th scope="col">Teks</th></tr></thead><tbody>{filtered.map((cue, index) => <tr key={index}><td>{cue.number}</td><td><time>{cue.start}</time><span> → </span><time>{cue.end}</time></td><td>{cue.text}</td></tr>)}</tbody></table>
+      <table><thead><tr><th scope="col">#</th><th scope="col">Timestamp</th><th scope="col">Teks</th></tr></thead><tbody>{filtered.map((cue, index) => <tr key={index}><td>{cue.number}</td><td><time>{cue.start}</time><span className="subtitle-time-separator"> → </span><time>{cue.end}</time></td><td>{cue.text}</td></tr>)}</tbody></table>
       {!filtered.length && <p>Tidak ada hasil.</p>}
     </div>
   </div>

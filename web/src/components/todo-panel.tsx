@@ -85,7 +85,7 @@ export function TodoPanel({ busy, setBusy }: { busy: boolean; setBusy: (next: bo
   const groups = groupTodos(items ?? [])
 
   return <>
-    <form className="flex gap-2" onSubmit={event => { event.preventDefault(); if (items !== null && !busy && draft.trim()) void save({ title: draft.trim(), priority: draftPriority }) }}>
+    <form className="todo-editor flex gap-2" onSubmit={event => { event.preventDefault(); if (items !== null && !busy && draft.trim()) void save({ title: draft.trim(), priority: draftPriority }) }}>
       <Input aria-label="Tugas baru" placeholder="Tugas baru…" value={draft} maxLength={200} onChange={event => setDraft(event.target.value)} readOnly={busy} />
       <PriorityPicker label="Prioritas tugas baru" value={draftPriority} disabled={busy} onChange={setDraftPriority} />
       <Button type="submit" disabled={busy || !items || !draft.trim()}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" />Tambah</Button>
@@ -103,7 +103,7 @@ export function TodoPanel({ busy, setBusy }: { busy: boolean; setBusy: (next: bo
           </h3>
           <ul className="divide-y border-b">
             {group.items.map(item => <li key={item.id} className="flex min-h-11 items-center gap-2 px-1 py-1.5">
-              {editing?.id === item.id ? <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={event => { event.preventDefault(); if (editing.title.trim()) void save({ title: editing.title.trim() }, item.id) }}>
+              {editing?.id === item.id ? <form className="todo-editor flex min-w-0 flex-1 items-center gap-2" onSubmit={event => { event.preventDefault(); if (editing.title.trim()) void save({ title: editing.title.trim() }, item.id) }}>
                 <Input autoFocus aria-label="Edit judul tugas" maxLength={200} value={editing.title} readOnly={busy} onChange={event => setEditing({ ...editing, title: event.target.value })} />
                 <Button type="submit" size="sm" disabled={busy || !editing.title.trim()}>Simpan</Button>
                 <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(null)}>Batal</Button>
