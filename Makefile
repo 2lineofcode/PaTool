@@ -77,6 +77,8 @@ test: test-deploy
 	npm --prefix web ci
 	npm --prefix web run build
 	node web/tests/file-selection.test.ts
+	node web/tests/media-metadata.test.ts
+	node web/tests/todo.test.ts
 	node web/tests/subtitles.test.ts
 	node web/tests/navigation.test.ts
 	node web/tests/downloads.test.ts

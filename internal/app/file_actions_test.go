@@ -114,6 +114,81 @@ func TestRemuxPreview(t *testing.T) {
 	}
 }
 
+func TestWrapVideo(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"nested/clip.final.MKV", "same.mp4", "same"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("same.mp4", filepath.Join(dir, "alias.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "folder.mp4"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	action := func(paths ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{"action": "wrap-video", "paths": paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/files/action", bytes.NewReader(payload))
+		r.Header.Set("Content-Type", "application/json")
+		fileActionHandler(dir)(w, r)
+		return w
+	}
+	check := func(w *httptest.ResponseRecorder) actionResult {
+		t.Helper()
+		var result actionResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != 200 || err != nil {
+			t.Fatalf("wrap HTTP %d: %s", w.Code, w.Body)
+		}
+		return result
+	}
+	const source = "nested/clip.final.MKV"
+	if got := check(action(source)); len(got.Completed) != 1 || got.Completed[0] != "nested/clip.final" {
+		t.Fatal(got)
+	}
+	if content, err := os.ReadFile(filepath.Join(dir, "nested/clip.final/clip.final.MKV")); err != nil || string(content) != source {
+		t.Fatal(string(content), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, source)); !os.IsNotExist(err) {
+		t.Fatal("source still exists", err)
+	}
+	if got := check(action("same.mp4")); got.Failed["same.mp4"] != "Nama folder tujuan sudah digunakan." {
+		t.Fatal(got)
+	}
+	for _, name := range []string{"same", "same.mp4"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(data) != name {
+			t.Fatal(name, string(data), err)
+		}
+	}
+	for _, name := range []string{"alias.mp4", "folder.mp4"} {
+		if got := check(action(name)); got.Failed[name] == "" {
+			t.Fatal(got)
+		}
+	}
+	if action("same").Code != 400 || action("same.mp4", "alias.mp4").Code != 400 {
+		t.Fatal("invalid selection accepted")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := wrapVideo(root, "missing.mp4"); err == nil {
+		t.Fatal("move of missing source succeeded")
+	}
+	if _, err := root.Stat("missing"); !os.IsNotExist(err) {
+		t.Fatal("failed move left an empty folder", err)
+	}
+}
+
 func TestFileActionsAndArchive(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "one.txt"), []byte("one"), 0600)

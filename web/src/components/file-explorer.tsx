@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent, Po
 import { ContextMenu, Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
-import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
+import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, FolderAddIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
 import { navigate } from '@/lib/navigation'
 import { Button } from '@/components/ui/button'
 import { isSubtitleMedia } from '@/lib/subtitle-jobs'
@@ -36,7 +36,7 @@ const fileIcons = {
 type Entry = { name: string; directory: boolean; size: number; modified: string; complete?: boolean }
 type Item = Entry & { path: string }
 type ActionResult = { completed: string[]; failed: Record<string, string> }
-type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux' | 'embed-subtitle'
+type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux' | 'embed-subtitle' | 'wrap-video'
 const moveType = 'application/x-patool-move'
 const currentFolder = () => {
   const path = new URLSearchParams(location.search).get('folder')
@@ -158,7 +158,7 @@ function FileColumn({ path, revision, entries, children }: { path: string; revis
     pane.classList.remove('file-column-measuring')
     resizeTo(Math.ceil(required) + 8)
   }
-  const visibleItems = entries === undefined ? items : entries
+  const visibleItems = entries ?? items
   useLayoutEffect(() => {
     if (!manuallyResized.current && visibleItems !== null) fitColumn()
   }, [visibleItems, children])
@@ -233,12 +233,25 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const container = useRef<HTMLDivElement>(null)
   const fileArea = useRef<HTMLDivElement>(null)
   const keyboardFolderFocus = useRef<{ folder: string; item?: string } | null>(null)
+  const keyboardColumnFolder = useRef<string | null>(null)
   const dialogTrigger = useRef<HTMLElement | null>(null)
   const cancelTrash = useRef<HTMLButtonElement>(null)
   const confirmTrash = useRef<HTMLButtonElement>(null)
   const columns = view === 'columns' && !search.trim()
   useEffect(() => {
-    if (columns && container.current) container.current.scrollLeft = container.current.scrollWidth
+    const pane = container.current
+    if (!columns || !pane) return
+    if (keyboardColumnFolder.current !== folder) {
+      pane.scrollLeft = pane.scrollWidth
+      return
+    }
+    const child = pane.querySelector('.file-column[data-current]')
+    const parent = child?.previousElementSibling
+    if (!child || !parent) return
+    const viewport = pane.getBoundingClientRect()
+    const overflow = child.getBoundingClientRect().right - viewport.right
+    const available = parent.getBoundingClientRect().left - viewport.left
+    pane.scrollLeft += Math.max(0, Math.min(overflow, available))
   }, [columns, folder])
   const known = useRef(new Map<string, Item>())
   const listed = useRef({ folder, search, revision })
@@ -266,9 +279,10 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     if (listed.current.folder !== folder || listed.current.search !== search) {
       setEntries(null)
     }
-    if (listed.current.folder !== folder || listed.current.search !== search || listed.current.revision !== revision) {
+    if (keyboardColumnFolder.current !== folder && (listed.current.folder !== folder || listed.current.search !== search || listed.current.revision !== revision)) {
       setSelected([]); anchor.current = ''; known.current.clear()
     }
+    keyboardColumnFolder.current = null
     listed.current = { folder, search, revision }
     setError('')
     const timer = setTimeout(() => {
@@ -311,15 +325,17 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     setSelected([path])
     anchor.current = path
   }, [entries, columns, folder])
-  function open(path: string) {
+  function open(path: string, keepSelected?: string) {
     const url = new URL(location.href)
     revealFile.current = ''
     keyboardFolderFocus.current = null
+    keyboardColumnFolder.current = keepSelected ? path : null
     url.searchParams.delete('select')
     if (path) url.searchParams.set('folder', path); else url.searchParams.delete('folder')
-    history.pushState(null, '', url)
+    if (keepSelected) history.replaceState(null, '', url)
+    else history.pushState(null, '', url)
     if (path !== folder) { setEntries(null); setError('') }
-    setFolder(path); setSearch(''); setSelected([]); anchor.current = ''
+    setFolder(path); setSearch(''); setSelected(keepSelected ? [keepSelected] : []); anchor.current = keepSelected ?? ''
     if (path === folder) setRevision(value => value + 1)
   }
   function changeView(value: FileView) {
@@ -492,6 +508,20 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     } catch (e) { setActionError(e instanceof Error ? e.message : 'Gagal memindahkan item.') }
     finally { setBusy(false) }
   }
+  async function wrapVideo(item: Item) {
+    if (busy || modal) return
+    setBusy(true); setActionError(''); setStatusMessage('')
+    try {
+      const result = await fileAction('wrap-video', [item.path])
+      if (result.completed.length) {
+        setStatusMessage(`${item.name} dipindahkan ke ${folderLabel(result.completed[0])}.`)
+        setCutPaths(current => current.filter(path => path !== item.path))
+        setRevision(value => value + 1)
+      }
+      setActionError(failureMessage(result))
+    } catch (e) { setActionError(e instanceof Error ? e.message : 'Gagal memindahkan video ke folder baru.') }
+    finally { setBusy(false) }
+  }
   function uploadFiles(files: File[]) {
     if (!files.length || busy) return
     setActionError('')
@@ -533,17 +563,24 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     const index = row ? rows.indexOf(row) : -1
     const path = row?.dataset.fileItem
     const item = path ? known.current.get(path) : undefined
-    function focus(next?: HTMLElement) {
+    function focus(next?: HTMLElement, followColumn = false) {
       const nextItem = next?.dataset.fileItem ? known.current.get(next.dataset.fileItem) : undefined
       if (!next || !nextItem) return
       next.focus({ preventScroll: true })
       next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      if (followColumn && columns && !event.shiftKey) {
+        const nextFolder = nextItem.directory ? nextItem.path : column?.dataset.folder ?? ''
+        if (nextFolder !== folder) {
+          open(nextFolder, nextItem.path)
+          return
+        }
+      }
       select(nextItem, { currentTarget: next, ctrlKey: false, metaKey: false, shiftKey: event.shiftKey })
     }
     event.preventDefault()
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       const step = view === 'grid' && scope ? getComputedStyle(scope).gridTemplateColumns.split(' ').length : 1
-      focus(index < 0 ? rows[0] : rows[index + (key === 'ArrowUp' ? -step : step)])
+      focus(index < 0 ? rows[0] : rows[index + (key === 'ArrowUp' ? -step : step)], true)
       return
     }
     if (view === 'grid') {
@@ -558,7 +595,10 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         if (childColumn instanceof HTMLElement && childColumn.dataset.folder === item.path) {
           const first = fileRows(childColumn)[0]
           if (first) focus(first)
-          else fileArea.current?.focus({ preventScroll: true })
+          else {
+            if (entries === null) keyboardFolderFocus.current = { folder: item.path }
+            fileArea.current?.focus({ preventScroll: true })
+          }
         } else openFromKeyboard(item.path)
       } else if (!row) focus(rows[0])
       return
@@ -649,6 +689,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {chosen.length === 1 && !chosen[0].directory && (isSubtitleMedia(chosen[0].name) || /\.(srt|vtt)$/i.test(chosen[0].name)) && <ContextMenu.Separator />}
         <ContextMenu.Item onSelect={() => showModal('info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Info file</ContextMenu.Item>
         <ContextMenu.Item disabled={selected.length !== 1} onSelect={() => showModal('rename')}><HugeiconsIcon icon={Edit02Icon} size={16} />{chosen.length === 1 && chosen[0].directory ? 'Rename folder' : 'Rename'}</ContextMenu.Item>
+        {chosen.length === 1 && !chosen[0].directory && /\.(mp4|mkv)$/i.test(chosen[0].name) && <ContextMenu.Item disabled={busy} onSelect={() => void wrapVideo(chosen[0])}><HugeiconsIcon icon={FolderAddIcon} size={16} />Jadiin Folder</ContextMenu.Item>}
         <ContextMenu.Item disabled={busy} onSelect={cut}><HugeiconsIcon icon={ScissorsIcon} size={16} />Potong</ContextMenu.Item>
         {active && canCompare && <ContextMenu.Item disabled={busy} onSelect={() => showModal('compare')}><HugeiconsIcon icon={Layers01Icon} size={16} />Bandingkan video</ContextMenu.Item>}
         {active && canEmbed && <ContextMenu.Item disabled={busy} onSelect={() => showModal('embed-subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Tanam subtitle</ContextMenu.Item>}
@@ -767,7 +808,6 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {previewSource && <Button variant="ghost" size="sm" aria-keyshortcuts="Meta+C" disabled={busy} onClick={event => void repairPreview(event.currentTarget)}>Buat salinan preview <kbd aria-hidden="true">⌘C</kbd></Button>}
         <Button variant="ghost" size="sm" onClick={resetSelection}>Batal pilih</Button>
       </>}
-      {!selected.length && !cutPaths.length && !dragPaths.length && filtered.length > 0 && <small>Seret item ke folder untuk memindahkannya</small>}
     </div>
     {statusMessage && <p className="upload-complete" role="status">{statusMessage}</p>}
     {(error || (!modal && actionError)) && <div className="error" role="alert"><span>{error || actionError}</span><Button variant="ghost" onClick={() => setRevision(value => value + 1)}>Refresh</Button></div>}
@@ -785,7 +825,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       {['Downloads', ...parts].map((label, index) => {
         const path = parts.slice(0, index).join('/')
         const current = path === folder
-        return <FileColumn key={path} path={path} entries={current ? entries : undefined} revision={listingRevision}>{(items, columnError) => {
+        const currentEntries = listed.current.folder === folder && !listed.current.search.trim() ? entries : null
+        return <FileColumn key={path} path={path} entries={current ? currentEntries : undefined} revision={listingRevision}>{(items, columnError) => {
           const visible = items?.filter(item => matchesFile(item, '', filter))
           return <>
             <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
@@ -818,7 +859,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         onClose={() => setComparisonFiles(null)} onCloseAutoFocus={restoreDialogFocus} />
     </Suspense>}
     <Dialog.Root open={fileModal !== null} onOpenChange={open => { if (!open && !busy) setModal(null) }}>
-      <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className={`file-dialog ${isFilePreview ? `${modal}-dialog` : ''}`} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onPointerDownOutside={event => { if (busy) event.preventDefault() }}
+      <Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className={`file-dialog ${isFilePreview || modal === 'trash' ? `${modal}-dialog` : ''}`} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onPointerDownOutside={event => { if (busy) event.preventDefault() }}
         onOpenAutoFocus={event => {
           if (modal !== 'delete' || !confirmTrash.current) return
           event.preventDefault()

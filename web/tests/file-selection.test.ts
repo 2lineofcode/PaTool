@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { fileKind, fileShortcut, matchesFile, parseFileView, pathsToMove, selectFiles, topLevelPaths } from '../src/lib/file-selection.ts'
+import { fileKind, fileShortcut, matchesFile, parseFileView, pathsToMove, selectFiles, topLevelPaths, trashFolderContents } from '../src/lib/file-selection.ts'
 assert.equal(parseFileView('bad'), 'list')
 assert.equal(parseFileView('tree'), 'tree')
 assert.deepEqual(selectFiles(['a'], 'b', ['a','b','c'], 'a', false, false), ['b'])
@@ -7,6 +7,19 @@ assert.deepEqual(selectFiles(['a'], 'b', ['a','b','c'], 'a', true, false), ['a',
 assert.deepEqual(selectFiles(['a','b'], 'b', ['a','b','c'], 'a', true, false), ['a'])
 assert.deepEqual(selectFiles([], 'c', ['a','b','c'], 'a', false, true), ['a','b','c'])
 assert.deepEqual(topLevelPaths(['folder/file','folder','other','folder']), ['folder','other'])
+const trashed = ['FNS/clip.mp4', 'FNS/sub/track.srt', 'FNS', 'FNS2/clip.mp4'].map((path, id) => ({ path, id }))
+assert.deepEqual(trashFolderContents(trashed, '', ''), {
+  folders: [{ name: 'FNS', count: 2, path: 'FNS' }, { name: 'FNS2', count: 1, path: 'FNS2' }],
+  entries: [trashed[2]],
+})
+assert.deepEqual(trashFolderContents(trashed, 'FNS', ''), {
+  folders: [{ name: 'sub', count: 1, path: 'FNS/sub' }],
+  entries: [trashed[0]],
+})
+assert.deepEqual(trashFolderContents(trashed, 'FNS', ' CLIP.MP4 '), {
+  folders: [],
+  entries: [trashed[0], trashed[3]],
+})
 assert.deepEqual(pathsToMove(['folder', 'one.txt'], 'folder/nested'), [])
 assert.deepEqual(pathsToMove(['folder'], 'folder'), [])
 assert.deepEqual(pathsToMove(['file.txt', 'folder/child.txt'], ''), ['folder/child.txt'])

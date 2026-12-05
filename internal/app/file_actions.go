@@ -46,6 +46,30 @@ type actionResult struct {
 	Failed    map[string]string `json:"failed"`
 }
 
+func wrapVideo(root *os.Root, name string) (string, error) {
+	parent, err := root.OpenRoot(path.Dir(name))
+	if err != nil {
+		return "", err
+	}
+	defer parent.Close()
+	dir, err := parent.Open(".")
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	base := path.Base(name)
+	folder := strings.TrimSuffix(base, path.Ext(base))
+	if err := parent.Mkdir(folder, 0755); err != nil {
+		return "", err
+	}
+	if err := renameFile(parent, base, path.Join(folder, base)); err != nil {
+		// Roll back only an empty directory if the move failed.
+		_ = unix.Unlinkat(int(dir.Fd()), folder, unix.AT_REMOVEDIR)
+		return "", err
+	}
+	return path.Join(path.Dir(name), folder), nil
+}
+
 func remuxPreview(ctx context.Context, root *os.Root, name string) (string, error) {
 	ext := path.Ext(name)
 	format := strings.ToLower(ext)
@@ -149,7 +173,7 @@ func fileActionHandler(directory string) http.HandlerFunc {
 			return
 		}
 		switch request.Action {
-		case "rename", "delete", "mkdir", "move", "remux", "embed-subtitle":
+		case "rename", "delete", "mkdir", "move", "remux", "embed-subtitle", "wrap-video":
 		default:
 			http.Error(w, "Invalid action", 400)
 			return
@@ -175,6 +199,13 @@ func fileActionHandler(directory string) http.HandlerFunc {
 		if request.Action == "remux" && len(request.Paths) != 1 {
 			http.Error(w, "Pilih satu video.", 400)
 			return
+		}
+		if request.Action == "wrap-video" {
+			ext := strings.ToLower(path.Ext(request.Paths[0]))
+			if len(request.Paths) != 1 || (ext != ".mp4" && ext != ".mkv") {
+				http.Error(w, "Pilih satu video MP4 atau MKV.", 400)
+				return
+			}
 		}
 		if request.Action == "move" && !validFilePath(request.Destination) {
 			http.Error(w, "Folder tujuan tidak valid.", 400)
@@ -238,6 +269,12 @@ func fileActionHandler(directory string) http.HandlerFunc {
 					err = root.Mkdir(path.Join(name, request.Name), 0755)
 				case "rename":
 					err = renameFile(root, name, path.Join(path.Dir(name), request.Name))
+				case "wrap-video":
+					if !info.Mode().IsRegular() {
+						err = fs.ErrInvalid
+						break
+					}
+					completed, err = wrapVideo(root, name)
 				case "move":
 					if request.Destination == name || strings.HasPrefix(request.Destination, name+"/") {
 						result.Failed[name] = "Folder tidak bisa dipindahkan ke dalam dirinya sendiri."
@@ -262,6 +299,9 @@ func fileActionHandler(directory string) http.HandlerFunc {
 				}
 				if os.IsExist(err) {
 					message = "Nama tersebut sudah digunakan."
+					if request.Action == "wrap-video" {
+						message = "Nama folder tujuan sudah digunakan."
+					}
 				}
 				if request.Action == "move" && os.IsNotExist(err) {
 					message = "Item atau folder tujuan sudah tidak tersedia."

@@ -28,6 +28,29 @@ export function topLevelPaths(paths: string[]) {
   return [...new Set(paths)].filter(path => !paths.some(parent => parent !== path && path.startsWith(parent + '/')))
 }
 
+export function trashFolderContents<T extends { path: string }>(items: T[], folder: string, search: string) {
+  const query = search.trim().toLowerCase()
+  if (query) return { folders: [], entries: items.filter(item => item.path.toLowerCase().includes(query)) }
+
+  const prefix = folder ? `${folder}/` : ''
+  const counts = new Map<string, number>()
+  const entries: T[] = []
+  for (const item of items) {
+    if (!item.path.startsWith(prefix)) continue
+    const relative = item.path.slice(prefix.length)
+    const slash = relative.indexOf('/')
+    if (slash === -1) {
+      entries.push(item)
+    } else {
+      const name = relative.slice(0, slash)
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+  }
+  const folders = Array.from(counts, ([name, count]) => ({ name, count, path: prefix + name }))
+  folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  return { folders, entries }
+}
+
 export function pathsToMove(paths: string[], folder: string) {
   if (paths.some(path => folder === path || folder.startsWith(path + '/'))) return []
   return paths.filter(path => path.slice(0, Math.max(0, path.lastIndexOf('/'))) !== folder)

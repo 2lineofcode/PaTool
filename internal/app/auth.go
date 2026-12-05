@@ -357,10 +357,15 @@ func NewAuthenticatedServer(dist fs.FS, directory string) (*http.Server, error) 
 		a.db.Close()
 		return nil, err
 	}
+	mux := http.NewServeMux()
+	if err := (todoStore{a.db}).register(mux); err != nil {
+		a.db.Close()
+		return nil, err
+	}
 	server := newServer(dist, history, "/job-logs", subtitle)
 	terminal := loadHostTerminal()
-	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/settings/environment", settingsEnvironment)
+	mux.HandleFunc("GET /api/gpu/snapshot", gpuSnapshot)
 	mux.HandleFunc("GET /api/terminal", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]bool{"available": terminal.allows(r)})

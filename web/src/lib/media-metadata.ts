@@ -20,3 +20,11 @@ export function mediaBitrate(bits: number) {
   if (!Number.isFinite(bits) || bits <= 0) return '—'
   return bits >= 1e6 ? `${(bits / 1e6).toFixed(2)} Mbps` : `${(bits / 1000).toFixed(0)} kbps`
 }
+
+export function mediaResolution(video: MediaMetadata['video']) {
+  return video && video.width > 0 && video.height > 0 ? `${video.width} × ${video.height}` : '—'
+}
+
+export function videoSummary({ video, bitRate }: MediaMetadata) {
+  return [mediaResolution(video), video?.codec?.toUpperCase() || '—', mediaBitrate(bitRate)]
+}

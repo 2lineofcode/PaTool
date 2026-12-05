@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, GpuIcon } from '@hugeicons/core-free-icons'
+import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
@@ -17,6 +17,8 @@ import { UploadQueue, useUploadQueue } from '@/components/upload-queue'
 import { FileExplorer } from '@/components/file-explorer'
 import { JobLogPage } from '@/components/job-log-page'
 import { HomeDashboard } from '@/components/home-dashboard'
+import { TodoPanel } from '@/components/todo-panel'
+import { GpuDialog } from '@/components/gpu-dialog'
 import type { JobActivity } from '@/components/home-dashboard'
 import { parsePage } from '@/lib/navigation'
 
@@ -39,7 +41,9 @@ const navigation = [
 export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   const [loggingOut, setLoggingOut] = useState(false)
   const menuTrigger = useRef<HTMLButtonElement>(null)
-  const [terminalOpen, setTerminalOpen] = useState(false)
+  const [drawer, setDrawer] = useState<'terminal' | 'todo' | null>(null)
+  const [todoBusy, setTodoBusy] = useState(false)
+  const terminalOpen = drawer === 'terminal'
   const [terminalHost, setTerminalHost] = useState<HTMLDivElement | null>(null)
   const attachTerminal = useCallback((slot: HTMLDivElement | null) => {
     if (!slot) return
@@ -55,7 +59,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   }, [terminalHost])
   const [hash, setHash] = useState(() => location.hash)
   const page = parsePage(hash)
-  const [keepBrowserConnected, setKeepBrowserConnected] = useStoredPreference('patool-keep-browser-connected', false)
+  const [keepBrowserConnected, setKeepBrowserConnected] = useStoredPreference('patool-keep-browser-connected', true)
   const [browserOpened, setBrowserOpened] = useState(page === 'download' && keepBrowserConnected)
   useEffect(() => {
     if (!keepBrowserConnected || page === 'download') setBrowserOpened(keepBrowserConnected)
@@ -145,13 +149,14 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
         <header className="topbar">
           <div className="page-title"><a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span><h1>{selected.name}</h1></div>
           <div className="flex items-center gap-3">
-            {gpuName && <Badge variant="outline" title={gpuName}><HugeiconsIcon icon={GpuIcon} aria-hidden="true" />{gpuName}</Badge>}
+            {gpuName && <GpuDialog name={gpuName} />}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button ref={menuTrigger} variant="outline" size="icon-lg" aria-label="Aksi lainnya" title="Aksi lainnya"><HugeiconsIcon icon={MoreVerticalIcon} size={18} aria-hidden="true" /></Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (terminalOpen) event.preventDefault() }}>
-                <DropdownMenuItem onSelect={() => setTerminalOpen(true)}><HugeiconsIcon icon={TerminalIcon} aria-hidden="true" />Terminal</DropdownMenuItem>
+              <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (drawer) event.preventDefault() }}>
+                <DropdownMenuItem onSelect={() => setDrawer('terminal')}><HugeiconsIcon icon={TerminalIcon} aria-hidden="true" />Terminal</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setDrawer('todo')}><HugeiconsIcon icon={CheckListIcon} aria-hidden="true" />TODO</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" disabled={loggingOut} onSelect={async () => {
                   setLoggingOut(true)
@@ -166,20 +171,20 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-          <Dialog.Root open={terminalOpen} onOpenChange={setTerminalOpen}>
+          <Dialog.Root open={drawer !== null} onOpenChange={open => { if (!open && (drawer !== 'todo' || !todoBusy)) setDrawer(null) }}>
             <Dialog.Portal>
               <Dialog.Overlay className="file-dialog-overlay" />
-              <Dialog.Content className="fixed inset-y-0 right-0 z-[81] flex w-[min(56rem,90vw)] flex-col gap-4 border-l border-border bg-background p-5 shadow-xl" aria-describedby={undefined} onCloseAutoFocus={event => {
+              <Dialog.Content className={`fixed inset-y-0 right-0 z-[81] flex flex-col gap-4 border-l border-border bg-background p-5 shadow-xl ${terminalOpen ? 'w-[min(56rem,90vw)]' : 'w-[min(32rem,90vw)]'}`} aria-describedby={undefined} onCloseAutoFocus={event => {
                 event.preventDefault()
                 menuTrigger.current?.focus()
               }} onEscapeKeyDown={event => {
                 if (event.target instanceof HTMLElement && event.target.closest('.xterm')) event.preventDefault()
               }}>
                 <div className="flex items-center justify-between">
-                  <Dialog.Title className="font-semibold">Terminal server</Dialog.Title>
-                  <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Tutup terminal"><HugeiconsIcon icon={Cancel01Icon} size={18} aria-hidden="true" /></Button></Dialog.Close>
+                  <Dialog.Title className="font-semibold">{terminalOpen ? 'Terminal server' : 'TODO'}</Dialog.Title>
+                  <Dialog.Close asChild><Button variant="ghost" size="icon" disabled={drawer === 'todo' && todoBusy} aria-label={terminalOpen ? 'Tutup terminal' : 'Tutup TODO'}><HugeiconsIcon icon={Cancel01Icon} size={18} aria-hidden="true" /></Button></Dialog.Close>
                 </div>
-                <div className="contents" ref={attachTerminal} />
+                {terminalOpen ? <div className="contents" ref={attachTerminal} /> : <TodoPanel busy={todoBusy} setBusy={setTodoBusy} />}
               </Dialog.Content>
             </Dialog.Portal>
             {terminalHost && createPortal(

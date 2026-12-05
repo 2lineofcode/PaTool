@@ -2,6 +2,7 @@ import { useStoredPreference } from '@/lib/use-stored-preference'
 import { useOutputConflict } from '@/components/use-output-conflict'
 import { JobCardActions } from '@/components/job-card-actions'
 import { Layers01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { JobCardHeading } from '@/components/job-card-heading'
 import { JobEmptyState } from '@/components/job-empty-state'
 import { JobQueueHeading, useHideCompleted } from '@/components/job-queue-heading'
@@ -10,10 +11,12 @@ import { Dialog } from 'radix-ui'
 import { MediaPicker } from '@/components/media-picker'
 import { ConfirmAction } from '@/components/confirm-action'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { isCompressVideo, compressStatus, builtinCompressionPresets, compressionBytesPerHour, sampleFullSize } from '@/lib/compression'
 import type { CompressionOptions, CompressionPreset } from '@/lib/compression'
 import { downloadBytes } from '@/lib/downloads'
+import { mediaBitrate } from '@/lib/media-metadata'
 
 const VideoComparison = lazy(() => import('@/components/video-comparison').then(module => ({ default: module.VideoComparison })))
 const VideoPreview = lazy(() => import('@/components/video-preview').then(module => ({ default: module.VideoPreview })))
@@ -120,6 +123,15 @@ export function CompressPanel() {
 
   const availablePresets = [...builtinCompressionPresets, ...presets]
   const selectedPreset = availablePresets.find(preset => preset.id === presetID)
+  const presetSummary = [
+    options.engine === 'cpu' ? 'CPU' : 'GPU',
+    options.codec === 'hevc' ? 'H.265' : options.codec.toUpperCase(),
+    (options.container ?? 'mp4').toUpperCase(),
+    ...(options.targetSizeMB ? [`Target ${options.targetSizeMB} MB`, 'Bitrate otomatis']
+      : options.mode === 'bitrate' ? [mediaBitrate(options.videoBitrate * 1000)]
+        : [`${options.engine === 'cpu' ? 'CRF' : 'CQ'} ${options.quality}`]),
+    options.resolution === 'original' ? 'Resolusi asli' : `≤${options.resolution}p`,
+  ]
 
   const filteredJobs = hideCompleted ? jobs.filter(job => job.status !== 'DONE_SUCCESSFUL') : jobs
   const visibleJobs = [...filteredJobs.filter(job => !job.status.startsWith('DONE_')).reverse(), ...filteredJobs.filter(job => job.status.startsWith('DONE_'))]
@@ -131,7 +143,12 @@ export function CompressPanel() {
       <label htmlFor="compress-preset">Preset</label><select id="compress-preset" value={selectedPreset?.id ?? 'custom'} disabled={!!busy} onChange={event => { const preset = availablePresets.find(p => p.id === event.target.value); setSelection({ presetID: event.target.value, options: preset?.options ?? options }) }}><option value="custom">Custom</option><optgroup label="Bawaan">{builtinCompressionPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>{presets.length > 0 && <optgroup label="Preset saya">{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}</select>
       <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => { setDraft({ ...options }); setPresetName(''); setSettingsOpen(true) }}>Atur preset</Button>
       {presetError && !settingsOpen && <p role="alert" className="destructive">{presetError}</p>}
-      <p className="compress-hint">{options.engine === 'cpu' ? 'CPU' : 'GPU'} · {options.codec === 'hevc' ? 'H.265' : options.codec.toUpperCase()} · {(options.container ?? 'mp4').toUpperCase()} · {options.resolution === 'original' ? 'Resolusi asli' : `≤${options.resolution}p`} · {options.targetSizeMB ? `Target ${options.targetSizeMB} MB` : options.mode === 'bitrate' ? `≈ ${downloadBytes(compressionBytesPerHour(options))}/jam` : `${options.engine === 'cpu' ? 'CRF' : 'CQ'} ${options.quality}`}</p>
+      <div className="job-detail" role="group" aria-label="Ringkasan preset">
+        {presetSummary.map((label, index) => <Badge key={`${index}/${label}`} variant="secondary">
+          {index === 0 && <HugeiconsIcon icon={Layers01Icon} size={12} aria-hidden="true" />}
+          {label}
+        </Badge>)}
+      </div>
       <div className="compress-sample-controls"><label htmlFor="compress-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="compress-sample-start" type="number" min={0} step={1} required value={sampleStart} disabled={!!busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={!video || !!busy || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(sampleStart)}>Antrekan sample 1 menit</Button></div></div>
       <Button type="submit" disabled={!video || !!busy}>{busy === 'create' ? 'Mengirim…' : 'Antrekan compress'}</Button>
       {error && <p role="alert" className="destructive">{error}</p>}{notice && <p role="status" className="compress-hint">{notice}</p>}

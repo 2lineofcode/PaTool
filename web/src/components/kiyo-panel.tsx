@@ -103,7 +103,7 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
     <form className="compress-form" onSubmit={event => { event.preventDefault(); void submit() }}>
       <div className="compress-heading"><h2>{title}</h2><span>{restore ? 'CodeFormer' : 'Kukkiri'}</span></div>
       <label htmlFor="kiyo-file">{restore ? 'Foto' : 'Video'}</label>
-      <MediaPicker id="kiyo-file" value={restore ? photo : video} disabled={busy} label={restore ? 'Pilih foto' : 'Pilih video'} accepts={restore ? isRestorePhoto : isCompressVideo} onChoose={restore ? setPhoto : setVideo} />
+      <MediaPicker id="kiyo-file" value={restore ? photo : video} disabled={busy} label={restore ? 'Pilih foto' : 'Pilih video'} accepts={restore ? isRestorePhoto : isCompressVideo} onChoose={restore ? setPhoto : setVideo} showVideoSummary={!restore} />
 
       {restore ? <>
         <label htmlFor="codeformer-fidelity">Fidelity · {formatFidelity(fidelity)}</label>
@@ -114,14 +114,13 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
       <label htmlFor="kiyo-sensitivity">Sensitivitas</label><select id="kiyo-sensitivity" value={sensitivity} disabled={busy} onChange={event => setSensitivity(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select>
       <label className="kiyo-limit"><input type="checkbox" checked={max1080} disabled={busy} onChange={event => setMax1080(event.target.checked)} /> Batasi output ke 1080p</label>
       <label className="kiyo-limit"><input type="checkbox" checked={skipCheck} disabled={busy} onChange={event => setSkipCheck(event.target.checked)} /> Lewati pemeriksaan awal</label>
-      {model === 'kiyo-ltx-v1' && <p className="compress-hint">LTX lebih lambat pada GPU 12 GB. Persiapan pertama bisa lama.</p>}
       </>}
       {!restore && <div className="compress-sample-controls"><label htmlFor="kiyo-sample-start">Sample mulai · detik</label><div className="compress-preset-actions"><Input id="kiyo-sample-start" type="number" min={0} step={1} value={sampleStart} disabled={busy} onChange={event => setSampleStart(Number(event.target.value))} /><Button type="button" variant="outline" disabled={disabled || !Number.isFinite(sampleStart) || sampleStart < 0} onClick={() => void submit(sampleStart)}>{queueEnabled ? 'Antrekan sample 1 menit' : 'Sample 1 menit'}</Button></div></div>}
       <div className="grid">
         <Button type="submit" disabled={disabled}>{busy ? 'Mengirim…' : restore ? 'Antrekan foto' : queueEnabled ? 'Antrekan video' : workerBusy ? 'Sedang memproses…' : 'Jalankan'}</Button>
       </div>
       {workerOnline === false && <p className="compress-hint" role="status">Worker {restore ? 'Restore' : 'Kiyo'} sedang offline. Riwayat dan hasil lama tetap bisa dibuka.</p>}
-      <p className="compress-hint">{restore ? 'Foto diproses berurutan saat slot GPU tersedia.' : 'Kiyo memproses satu video per giliran. Kiyo dan Restore berbagi slot GPU.'} File sumber tetap disimpan.</p>{error && <p role="alert" className="destructive">{error}</p>}
+      {error && <p role="alert" className="destructive">{error}</p>}
     </form>
     <div className="compress-queue"><JobQueueHeading count={visibleJobs.length} hideCompleted={hideCompleted} onHideCompletedChange={setHideCompleted} />{jobsError && <p role="alert" className="destructive">{jobsError}</p>}
       <div className="compress-jobs" aria-label={`Daftar job ${title}`}>{visibleJobs.map(job => {

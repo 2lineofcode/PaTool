@@ -32,6 +32,18 @@ try {
   assert.match(timing, /1 mnt 2 dtk/)
   assert.match(timing, /<time dateTime=/)
   assert.match(timing, /<dt>Selesai<\/dt><dd>—<\/dd>/)
+  const renderTiming = job => renderToStaticMarkup(createElement(JobTiming, { job }))
+  const now = Date.now
+  try {
+    Date.now = () => 1796191262000
+    const startedAt = 1796191200000
+    assert.match(renderTiming({ status: 'running', startedAt }), /<dt>Durasi<\/dt><dd>1 mnt 2 dtk<\/dd>/)
+    assert.match(renderTiming({ status: 'queued', startedAt }), /<dt>Durasi<\/dt><dd>—<\/dd>/)
+    assert.match(renderTiming({ status: 'done', startedAt, durationMs: 60000 }), /<dt>Durasi<\/dt><dd>1 mnt 0 dtk<\/dd>/)
+    assert.match(renderTiming({ status: 'processing' }), /<dt>Durasi<\/dt><dd>—<\/dd>/)
+  } finally {
+    Date.now = now
+  }
   const { JobCardHeading } = await server.ssrLoadModule('/src/components/job-card-heading.tsx')
   const jobHeader = detail => renderToStaticMarkup(createElement(JobCardHeading, {
     input: 'media/clip.mkv', detail, icon: Video01Icon, status: 'done', statusLabel: 'Selesai',

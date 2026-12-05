@@ -82,9 +82,7 @@ export function SubtitlePanel() {
       
       <label htmlFor="subtitle-source">Bahasa sumber</label><select id="subtitle-source" value={language} disabled={busy} onChange={event => { setLanguage(event.target.value); if (event.target.value !== 'ja' && mode === 'id') setMode('original') }}><option value="auto">Deteksi otomatis</option><option value="ja">Jepang</option><option value="en">English</option><option value="id">Indonesia</option></select>
       <label htmlFor="subtitle-language">Output SRT</label><select id="subtitle-language" value={mode} disabled={busy} onChange={event => setMode(event.target.value)}><option value="original">Bahasa asli</option><option value="en">English</option>{language === 'ja' && <option value="id">English + Indonesia · JP → EN + ID</option>}</select>
-      {mode === 'id' && <p className="compress-hint">Whisper membuat SRT Inggris. Hy-MT2 menerjemahkannya ke Indonesia. Kedua SRT disimpan.</p>}
       <Button type="submit" disabled={!media || busy || !!jobsError}>{busy ? 'Mengirim…' : 'Antrekan subtitle'}</Button>
-      <p className="compress-hint">Subtitle diproses satu per satu sesuai urutan masuk.</p>
       {error && <p className="destructive" role="alert">{error}</p>}
     </form>
     <div className="compress-queue"><JobQueueHeading count={visibleJobs.length} hideCompleted={hideCompleted} onHideCompletedChange={setHideCompleted} />{jobsError && <p className="destructive" role="alert">{jobsError}</p>}
