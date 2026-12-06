@@ -1,8 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon, PaintBoardIcon, Key01Icon, GitBranchIcon } from '@hugeicons/core-free-icons'
+import { Home01Icon, Video01Icon, SubtitleIcon, CancelCircleIcon, ChromeIcon, FolderOpenIcon, Layers01Icon, Layers02Icon, Logout01Icon, Settings01Icon, ClapperboardIcon, TerminalIcon, Cancel01Icon, UserCircleIcon, MoreVerticalIcon, CheckListIcon, PaintBoardIcon, Key01Icon, GitBranchIcon } from '@hugeicons/core-free-icons'
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
+import { WorkflowDetailSkeleton, WorkflowListSkeleton } from '@/components/workflow-loading'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuPortal, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu'
@@ -31,15 +33,18 @@ const HostTerminal = lazy(() => import('@/components/host-terminal'))
 type Service = { id: string; name: string; online: boolean; version?: string; queueEnabled?: boolean }
 type Snapshot = { services: Service[]; checkedAt: string; downloadsBytes: number | null }
 const settings = { id: 'settings', name: 'Settings', icon: Settings01Icon } as const
-const navigation = [
-  { id: 'home', name: 'Home', icon: Home01Icon },
-  { id: 'download', name: 'Browser', icon: ChromeIcon },
+const processingNavigation = [
   { id: 'subtitle', name: 'Subtitle', icon: SubtitleIcon },
   { id: 'compress', name: 'Compress', icon: Layers01Icon },
   { id: 'kiyo', name: 'Kiyo / LTX', icon: Video01Icon },
   { id: 'keep', name: 'Restorasi wajah', icon: UserCircleIcon },
+] as const
+const navigation = [
+  { id: 'home', name: 'Home', icon: Home01Icon },
+  { id: 'download', name: 'Browser', icon: ChromeIcon },
+  { id: 'workflow', name: 'Pipeline', icon: GitBranchIcon },
+  { id: 'process', name: 'Proses', icon: Layers02Icon },
   { id: 'files', name: 'Files', icon: FolderOpenIcon },
-  { id: 'workflow', name: 'Workflow', icon: GitBranchIcon },
 ] as const
 
 
@@ -88,7 +93,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
     window.addEventListener('popstate', update)
     return () => { window.removeEventListener('hashchange', update); window.removeEventListener('popstate', update) }
   }, [])
-  const [activeJobs, setActiveJobs] = useState<JobActivity | null>(null)
+  const [activeJobs, setActiveJobs] = useState<JobActivity | null>()
   useEffect(() => {
     const controller = new AbortController()
     let timer: number
@@ -132,18 +137,22 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
   const all = data?.services ?? []
   const gpuName = document.querySelector<HTMLMetaElement>('meta[name="patool-gpu"]')?.content
   const kiyo = all.find(service => service.id === 'kiyo')
-  const selected = page === 'log' ? { name: 'Lihat log' } : page === 'settings' ? settings : navigation.find(item => item.id === page)!
+  const processPage = processingNavigation.find(item => item.id === page)
+  const processCount = processingNavigation.reduce((total, item) => total + (activeJobs?.[item.id]?.active ?? 0), 0)
+  const processRunning = processingNavigation.some(item => (activeJobs?.[item.id]?.running ?? 0) > 0)
+  const selected = page === 'log' ? { name: 'Lihat log' } : page === 'settings' ? settings : processPage ?? navigation.find(item => item.id === page)!
   return (
     <div className="workspace-shell">
-      <aside className="mini-sidebar" onKeyDown={event => {
-        if (!(event.target instanceof HTMLAnchorElement) || event.altKey || event.ctrlKey || event.metaKey) return
+      <aside className="mini-sidebar" onKeyDownCapture={event => {
+        if (!(event.target instanceof HTMLElement) || !event.currentTarget.contains(event.target) || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
         if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-          const links = Array.from(event.currentTarget.querySelectorAll('a'))
+          if (event.target.matches('.sidebar-process-trigger[aria-expanded="true"]')) return
+          const links = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('a, .sidebar-process-trigger'))
           const index = links.indexOf(event.target)
           if (index < 0) return
           event.preventDefault()
           links[index + (event.key === 'ArrowUp' ? -1 : 1)]?.focus()
-        } else if (event.key === 'ArrowRight' && event.target.getAttribute('aria-current') === 'page') {
+        } else if (event.key === 'ArrowRight' && event.target.matches('[aria-current="page"], .sidebar-process-trigger[data-active]')) {
           event.preventDefault()
           const target = main.current?.querySelector<HTMLElement>('.file-context-area') ?? main.current
           target?.focus()
@@ -151,10 +160,39 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
       }}>
         <a className="sidebar-logo" href="#home" aria-label="Patool Home"><HugeiconsIcon icon={ClapperboardIcon} size={23} /></a>
         <nav aria-label="Menu utama">{navigation.map(item => {
+          if (item.id === 'process') {
+            const label = processCount ? `Proses · ${processCount} job aktif` : item.name
+            return <DropdownMenu key={item.id} modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" className="sidebar-process-trigger" aria-label={label} data-active={!!processPage || undefined}>
+                  <HugeiconsIcon icon={item.icon} className="size-5" aria-hidden="true" />
+                  {processCount > 0 && <Badge className={processRunning ? 'nav-job-count nav-job-running' : 'nav-job-count'} aria-hidden="true">{processCount > 99 ? '99+' : processCount}</Badge>}
+                  <span className="nav-label" aria-hidden="true">{label}</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="right" align="start" sideOffset={8} className="min-w-44">
+                {processingNavigation.map((process, index) => {
+                  const running = activeJobs?.[process.id]?.running ?? 0
+                  return <Fragment key={process.id}>
+                    {index > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem asChild textValue={process.name}>
+                      <a href={`#${process.id}`} aria-current={page === process.id ? 'page' : undefined}
+                        aria-label={running > 0 ? `${process.name} · ${running} job berjalan` : undefined}>
+                        <HugeiconsIcon icon={process.icon} aria-hidden="true" />{process.name}
+                        {running > 0 && <Badge variant="secondary" className="ml-auto bg-(--positive-soft) text-(--positive)! tabular-nums" aria-hidden="true">
+                          {running > 99 ? '99+' : running}
+                        </Badge>}
+                      </a>
+                    </DropdownMenuItem>
+                  </Fragment>
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          }
           const activity = activeJobs?.[item.id]
           const count = activity?.active ?? 0
-          const label = count ? `${item.name} · ${count} ${item.id === 'workflow' ? 'workflow berjalan' : 'job aktif'}` : item.name
-          return <a key={item.id} href={'#' + item.id} aria-label={label} aria-current={page === item.id ? 'page' : undefined}>
+          const label = count ? `${item.name} · ${count} ${item.id === 'workflow' ? 'pipeline berjalan' : 'job aktif'}` : item.name
+          return <a key={item.id} href={item.id === 'workflow' ? '#pipeline' : '#' + item.id} aria-label={label} aria-current={page === item.id ? 'page' : undefined}>
             <HugeiconsIcon icon={item.icon} size={20} aria-hidden="true" />
             {count > 0 && <Badge className={activity?.running ? 'nav-job-count nav-job-running' : 'nav-job-count'} aria-hidden="true">{count > 99 ? '99+' : count}</Badge>}
             <span className="nav-label" aria-hidden="true">{label}</span>
@@ -167,7 +205,7 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
           <nav className={workflowName ? 'page-title workflow-breadcrumb' : 'page-title'} aria-label="Breadcrumb">
             <a href="#home" className="wordmark">patool</a><span className="title-divider" aria-hidden="true">/</span>
             {workflowName ? <>
-              <a href="#workflow" className="workflow-breadcrumb-link">Workflow</a>
+              <a href="#pipeline" className="workflow-breadcrumb-link">Pipeline</a>
               <span className="title-divider workflow-breadcrumb-divider" aria-hidden="true">/</span>
               <h1 title={workflowName} aria-current="page">{workflowName}</h1>
             </> : <h1 aria-current="page">{selected.name}</h1>}
@@ -224,7 +262,9 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
               </Dialog.Content>
             </Dialog.Portal>
             {terminalHost && createPortal(
-              <Suspense fallback={<p role="status">Memuat terminal…</p>}><HostTerminal open={terminalOpen} /></Suspense>,
+              <Suspense fallback={<LoadingSkeleton label="Memuat terminal…" className="contents">
+                <Skeleton className="h-3 w-40" /><Skeleton className="min-h-0 flex-1" />
+              </LoadingSkeleton>}><HostTerminal open={terminalOpen} /></Suspense>,
               terminalHost,
             )}
           </Dialog.Root>
@@ -239,7 +279,10 @@ export default function App({ onLogout }: { onLogout: () => Promise<void> }) {
           {page === 'kiyo' && <KiyoPanel workerOnline={kiyo?.online} queueEnabled={kiyo?.queueEnabled === true} />}
           {page === 'keep' && <KiyoPanel key="keep" restore workerOnline={all.find(service => service.id === 'restore')?.online} />}
           {page === 'log' && <JobLogPage key={hash} query={hash.split('?')[1] ?? ''} />}
-          {page === 'workflow' && <Suspense fallback={<p role="status">Memuat Workflow…</p>}>
+          {page === 'workflow' && <Suspense fallback={hash.includes('?') ? <WorkflowDetailSkeleton /> : <>
+            <h2 className="mb-4 text-xl font-semibold">Daftar pipeline</h2>
+            <WorkflowListSkeleton />
+          </>}>
             <WorkflowPage key={hash} query={hash.split('?')[1] ?? ''} onNameChange={updateWorkflowTitle} />
           </Suspense>}
           {page === 'files' && <FileExplorer enqueueUpload={uploads.enqueue} uploadRevision={uploads.revision} />}

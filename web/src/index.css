@@ -77,11 +77,11 @@
 .mini-sidebar { position: sticky; top: 0; z-index: 30; align-self: flex-start; height: 100svh; width: 64px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; padding: var(--space-sm) 8px; border-right: 1px solid var(--border); background: var(--secondary); gap: 28px; }
 .sidebar-logo { height: 36px; width: 40px; display: grid; place-items: center; border-radius: 8px; color: var(--foreground); }
 .mini-sidebar nav { display: flex; flex-direction: column; gap: 8px; }
-.mini-sidebar nav a { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 8px; color: var(--muted-foreground); transition: background-color var(--dur-micro), color var(--dur-micro); }
-.mini-sidebar nav a:hover { background: var(--accent); color: var(--foreground); }
-.mini-sidebar nav a[aria-current="page"] { background: var(--background); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.mini-sidebar nav :is(a, .sidebar-process-trigger) { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 8px; color: var(--muted-foreground); transition: background-color var(--dur-micro), color var(--dur-micro); }
+.mini-sidebar nav :is(a, .sidebar-process-trigger):hover { background: var(--accent); color: var(--foreground); }
+.mini-sidebar nav :is(a[aria-current="page"], .sidebar-process-trigger[data-active]) { background: var(--background); color: var(--foreground); box-shadow: inset 0 0 0 1px var(--border); }
 .nav-label { position: absolute; left: 52px; z-index: 30; padding: 4px var(--space-sm); border-radius: 6px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); font-size: 13px; white-space: nowrap; opacity: 0; pointer-events: none; }
-.mini-sidebar nav a:hover .nav-label, .mini-sidebar nav a:focus-visible .nav-label { opacity: 1; }
+.mini-sidebar nav :is(a, .sidebar-process-trigger):not([aria-expanded="true"]):is(:hover, :focus-visible) .nav-label { opacity: 1; }
 .sidebar-theme { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
 .sidebar-theme button { min-width: 44px; min-height: 44px; }
 .settings-section { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--card-foreground); }
@@ -132,6 +132,18 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .tool-panel > button { min-height: 44px; margin-top: var(--space-sm); }
 .empty-state { width: 100%; padding: 32px var(--space-md); border-top: 1px solid var(--border); text-align: center; color: var(--muted-foreground); font-size: 14px; margin-top: var(--space-lg); }
 .file-panel { padding: 32px; align-items: center; gap: 20px; }
+[data-slot="skeleton"] { background-color: var(--border); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="skeleton"] {
+    background-image: linear-gradient(100deg, transparent 30%, var(--card) 50%, transparent 70%);
+    background-size: 250% 100%;
+    animation: skeleton-shimmer 1.6s ease-in-out infinite;
+  }
+}
+@keyframes skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
 @media (prefers-reduced-motion: reduce) {
  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
@@ -378,6 +390,11 @@ select {
 }
 select:disabled { opacity: .5; cursor: not-allowed; }
 select option, select optgroup { background: var(--popover); color: var(--popover-foreground); }
+.workflow-preset-field { display: grid; gap: 5px; min-width: 0; margin-top: 8px; font-size: 13px; font-weight: 550; }
+.workflow-preset-field select { font-weight: 400; }
+@media (pointer: coarse) {
+  .workflow-preset-field select { font-size: 16px; }
+}
 
 .compress-form > button { margin-top: 8px; }
 .compress-queue { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--card-foreground); overflow: hidden; }
@@ -640,7 +657,7 @@ select option, select optgroup { background: var(--popover); color: var(--popove
 }
 
 @media (max-width: 640px) and (hover: none), (max-width: 950px) and (max-height: 520px) and (hover: none) {
-  .mini-sidebar nav a:hover:not(:focus-visible) .nav-label { opacity: 0; }
+  .mini-sidebar nav :is(a, .sidebar-process-trigger):hover:not(:focus-visible) .nav-label { opacity: 0; }
   .file-selection-bar kbd, .file-context kbd { display: none; }
   [data-slot="input"]:not([type="range"]), .workspace-body select, .file-dialog select { font-size: 16px; }
 }

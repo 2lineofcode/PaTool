@@ -5,6 +5,7 @@ import videojs from 'video.js'
 import type Player from 'video.js/dist/types/player'
 import 'video.js/dist/video-js.css'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { videoType } from '@/lib/subtitles'
 import { comparisonDuration, comparisonSeek } from '@/lib/video-comparison'
 import { mediaDuration } from '@/lib/media-metadata'
@@ -94,8 +95,19 @@ function ComparisonPlayer({ input, output, start = 0, duration, fileNames }: Pro
     }
     return () => { disposed = true; wanted = false; controls.current = null; players.forEach(player => player.dispose()) }
   }, [input, output, start, duration, leftName, rightName])
+  const loading = !ready && !error
   return <>
-    <div className="comparison-screens"><section><h3 className="wrap-anywhere">{leftName}{start > 0 ? ` · mulai ${mediaDuration(start)}` : ''}</h3><div ref={left} /></section><section><h3 className="wrap-anywhere">{rightName}</h3><div ref={right} /></section></div>
+    {loading && <span className="sr-only" role="status">Memuat video perbandingan…</span>}
+    <div className="comparison-screens">
+      <section>
+        <h3 className="wrap-anywhere">{leftName}{start > 0 ? ` · mulai ${mediaDuration(start)}` : ''}</h3>
+        <div className="relative aspect-video"><div ref={left} />{loading && <Skeleton className="pointer-events-none absolute inset-0" />}</div>
+      </section>
+      <section>
+        <h3 className="wrap-anywhere">{rightName}</h3>
+        <div className="relative aspect-video"><div ref={right} />{loading && <Skeleton className="pointer-events-none absolute inset-0" />}</div>
+      </section>
+    </div>
     {error && <p className="destructive" role="alert">{error}</p>}
     <div className="comparison-controls"><Button type="button" disabled={!ready} onClick={() => controls.current?.toggle()}>{playing ? 'Pause' : 'Play'}</Button><span className="comparison-time">{mediaDuration(time) === '—' ? '00:00:00' : mediaDuration(time)} / {mediaDuration(length)}</span><label htmlFor="comparison-audio">Audio</label><select id="comparison-audio" value={audio} onChange={event => { setAudio(event.target.value); controls.current?.audio(event.target.value) }}><option value="result">{fileNames ? 'Kanan' : 'Hasil'}</option><option value="source">{fileNames ? 'Kiri' : 'Asli'}</option><option value="none">Mute</option></select>{waiting && <span role="status" className="compress-hint">Buffering…</span>}</div>
     <input className="comparison-seek" aria-label="Posisi perbandingan" type="range" min={0} max={length || 1} step={.05} value={time} disabled={!ready} onChange={event => controls.current?.seek(Number(event.target.value))} />

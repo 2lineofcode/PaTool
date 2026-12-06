@@ -1,3 +1,4 @@
+import { LoadingLines } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowRight01Icon, File01Icon, FolderOpenIcon, Search01Icon } from '@hugeicons/core-free-icons'
@@ -79,7 +80,7 @@ export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {items === null ? error
       ? <Button type="button" variant="outline" size="sm" onClick={() => { setError(''); setReload(value => value + 1) }}>Coba lagi</Button>
-      : <p role="status" className="text-sm text-muted-foreground">Memuat Trash…</p>
+      : <LoadingLines label="Memuat Trash…" className="gap-6 border-y p-3" />
       : <>
       <div className="trash-toolbar mb-3 flex items-center justify-between gap-4">
         <nav aria-label="Folder asal di Trash" className="file-breadcrumb">

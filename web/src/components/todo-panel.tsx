@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowDown01Icon, Delete02Icon, Edit02Icon, PlusSignIcon } from '@hugeicons/core-free-icons'
@@ -93,7 +94,12 @@ export function TodoPanel({ busy, setBusy }: { busy: boolean; setBusy: (next: bo
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {items === null ? error
       ? <Button className="self-start" variant="outline" size="sm" onClick={() => { setError(''); setReload(value => value + 1) }}>Coba lagi</Button>
-      : <p className="text-sm text-muted-foreground" role="status">Memuat TODO…</p>
+      : <LoadingSkeleton label="Memuat TODO…" className="grid gap-4">
+        <Skeleton className="h-3 w-24" />
+        {[1, 2, 3].map(row => <div className="flex items-center gap-3" key={row}>
+          <Skeleton className="size-4" /><Skeleton className="h-3 w-2/3" />
+        </div>)}
+      </LoadingSkeleton>
       : groups.length === 0 ? <p className="text-sm text-muted-foreground">Belum ada tugas.</p>
       : <div className="min-h-0 space-y-4 overflow-y-auto" aria-label="Daftar tugas" role="region">
         {groups.map(group => <section key={`${group.priority}-${group.date}`}>

@@ -1,3 +1,4 @@
+import { LoadingLines } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { MediaMetadata } from '@/components/media-metadata'
@@ -17,7 +18,7 @@ export function FileInfo({ path }: { path: string }) {
       .catch(error => { if (!controller.signal.aborted) setResult({ path, error: error.message }) })
     return () => controller.abort()
   }, [path, reload])
-  if (!result || result.path !== path) return <p className="compress-hint" role="status">Membaca info file…</p>
+  if (!result || result.path !== path) return <LoadingLines label="Membaca info file…" className="rounded-md border p-3" />
   if (!result.file) return <div><p role="alert" className="destructive">{result.error}</p><Button variant="outline" size="sm" onClick={() => setReload(value => value + 1)}>Coba lagi</Button></div>
   const file = result.file
   return <>

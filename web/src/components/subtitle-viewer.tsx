@@ -1,3 +1,4 @@
+import { LoadingLines } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { parseSubtitleCues } from '@/lib/subtitles'
@@ -26,7 +27,7 @@ export function SubtitleViewer({ path, size }: { path: string; size?: number }) 
     return () => controller.abort()
   }, [path, size])
   if (error) return <p role="alert" className="destructive">{error}</p>
-  if (!cues) return <p role="status">Memuat subtitle…</p>
+  if (!cues) return <LoadingLines label="Memuat subtitle…" count={5} className="rounded-md border p-4" />
   const filtered = cues.filter(cue => `${cue.number} ${cue.start} ${cue.end} ${cue.text}`.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
   return <div className="subtitle-viewer">
     <div className="subtitle-viewer-toolbar"><Input aria-label="Cari subtitle" placeholder="Cari subtitle…" value={search} onChange={event => setSearch(event.target.value)} /><span role="status">{filtered.length} / {cues.length} cue</span></div>

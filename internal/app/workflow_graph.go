@@ -60,7 +60,7 @@ func (d workflowDefinition) videoSource(id string) string {
 
 func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 	if len(d.Nodes) > 24 || len(d.Edges) > 48 {
-		return nil, fmt.Errorf("Workflow maksimal 24 node dan 48 sambungan.")
+		return nil, fmt.Errorf("Pipeline maksimal 24 node dan 48 sambungan.")
 	}
 	nodes := make(map[string]workflowNode, len(d.Nodes))
 	inputs, sinks := 0, 0
@@ -107,13 +107,13 @@ func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 	}
 	if run {
 		if inputs != 1 || sinks > 1 {
-			return nil, fmt.Errorf("Workflow membutuhkan satu Input Source.")
+			return nil, fmt.Errorf("Pipeline membutuhkan satu Input Source.")
 		}
 		for _, node := range d.Nodes {
 			switch node.Kind {
 			case "input":
 				if len(outgoing[node.ID]) == 0 {
-					return nil, fmt.Errorf("Sambungkan Input Source ke workflow.")
+					return nil, fmt.Errorf("Sambungkan Input Source ke pipeline.")
 				}
 			case "sink":
 				if degree[node.ID] == 0 {
@@ -141,7 +141,7 @@ func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 		}
 	}
 	if len(order) != len(nodes) {
-		return nil, fmt.Errorf("Workflow tidak boleh memiliki sambungan berputar.")
+		return nil, fmt.Errorf("Pipeline tidak boleh memiliki sambungan berputar.")
 	}
 	return order, nil
 }

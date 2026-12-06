@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -21,7 +22,11 @@ export function MediaMetadata({ path, summary = false, compact = false }: { path
     return () => controller.abort()
   }, [path, reload])
   if (compact) {
-    if (!result || result.path !== path) return <p className="workflow-node-hint">Membaca metadata…</p>
+    if (!result || result.path !== path) return <LoadingSkeleton label="Membaca metadata…" className="workflow-node-facts grid gap-2">
+      {[1, 2, 3, 4].map(row => <div className="flex justify-between" key={row}>
+        <Skeleton className="h-2.5 w-10" /><Skeleton className="h-2.5 w-14" />
+      </div>)}
+    </LoadingSkeleton>
     if (!result.data) return <p className="workflow-node-hint">Metadata tidak tersedia</p>
     const { video, bitRate, size } = result.data
     return <dl className="workflow-node-facts" aria-label="Metadata video">
@@ -31,7 +36,12 @@ export function MediaMetadata({ path, summary = false, compact = false }: { path
       <div><dt>Ukuran</dt><dd>{downloadBytes(size)}</dd></div>
     </dl>
   }
-  if (!result || result.path !== path) return <p className="compress-hint" role="status">Membaca metadata…</p>
+  if (!result || result.path !== path) return <LoadingSkeleton label="Membaca metadata…" className={summary ? 'flex gap-2' : 'media-metadata'}>
+    {Array.from({ length: summary ? 3 : 6 }, (_, row) => <div className="grid gap-2" key={row}>
+      {!summary && <Skeleton className="h-2.5 w-12" />}
+      <Skeleton className={summary ? 'h-5 w-12 rounded-full' : 'h-3 w-16'} />
+    </div>)}
+  </LoadingSkeleton>
   if (summary) return result.data
     ? <div className="job-detail shrink-0" role="status" aria-label="Ringkasan video" title={`Downloads/${path}`}>
       {videoSummary(result.data).map((label, index) => <Badge key={index} variant="secondary">{label}</Badge>)}

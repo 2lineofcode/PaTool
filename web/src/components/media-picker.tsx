@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
@@ -69,7 +70,11 @@ export function MediaPicker({ id, value, disabled, label, accepts, onChoose, sho
       <div className="media-picker-location"><nav aria-label="Lokasi folder"><button type="button" onClick={() => navigate('')}>Downloads</button>{folder.split('/').filter(Boolean).map((name, index, parts) => <span key={index}> / <button type="button" onClick={() => navigate(parts.slice(0, index + 1).join('/'))}>{name}</button></span>)}</nav><Button type="button" variant="ghost" size="sm" disabled={!folder} onClick={() => navigate(parent(folder))}>Naik</Button></div>
       <Input aria-label="Cari file di folder" placeholder="Cari di folder ini…" value={query} onChange={event => setQuery(event.target.value)} />
       <div className="media-picker-list" aria-label="Daftar file" aria-busy={loading}>
-        {loading ? <p role="status">Memuat…</p> : error ? <div><p role="alert" className="destructive">{error}</p><Button type="button" variant="outline" onClick={() => setReload(current => current + 1)}>Coba lagi</Button></div> : visible.length ? visible.map(entry => <button type="button" className="media-picker-row" key={entry.name} aria-pressed={selected === join(folder, entry.name)} title={entry.name} onClick={() => setSelected(join(folder, entry.name))} onDoubleClick={() => choose(entry)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); choose(entry) } }}><HugeiconsIcon icon={entry.directory ? FolderOpenIcon : File01Icon} size={19} /><span>{entry.name}</span><small>{entry.directory ? 'Folder' : downloadBytes(entry.size)}</small></button>) : <p>Tidak ada file yang sesuai.</p>}
+        {loading ? <LoadingSkeleton label="Memuat file…">
+          {[1, 2, 3, 4, 5].map(row => <div className="media-picker-row" key={row}>
+            <Skeleton className="size-5" /><Skeleton className="h-3 w-1/2" /><Skeleton className="ml-auto h-3 w-12" />
+          </div>)}
+        </LoadingSkeleton> : error ? <div><p role="alert" className="destructive">{error}</p><Button type="button" variant="outline" onClick={() => setReload(current => current + 1)}>Coba lagi</Button></div> : visible.length ? visible.map(entry => <button type="button" className="media-picker-row" key={entry.name} aria-pressed={selected === join(folder, entry.name)} title={entry.name} onClick={() => setSelected(join(folder, entry.name))} onDoubleClick={() => choose(entry)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); choose(entry) } }}><HugeiconsIcon icon={entry.directory ? FolderOpenIcon : File01Icon} size={19} /><span>{entry.name}</span><small>{entry.directory ? 'Folder' : downloadBytes(entry.size)}</small></button>) : <p>Tidak ada file yang sesuai.</p>}
       </div>
       <div className="media-picker-footer"><span title={candidate?.name}>{candidate?.name}</span><Button type="button" variant="outline" onClick={() => toggle(false)}>Batal</Button><Button type="button" disabled={loading || !!error || !candidate} onClick={() => { if (candidate) choose(candidate) }}>{candidate?.directory ? 'Buka' : 'Pilih'}</Button></div>
     </Dialog.Content></Dialog.Portal>

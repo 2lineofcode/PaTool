@@ -3,7 +3,7 @@ export type Page = typeof pages[number]
 export function parsePage(hash: string): Page {
   const value = hash.replace(/^#/, '')
   if (value.startsWith('log?')) return 'log'
-  if (value.startsWith('workflow?')) return 'workflow'
+  if (value === 'pipeline' || value.startsWith('pipeline?') || value.startsWith('workflow?')) return 'workflow'
   return pages.find(page => page === value) ?? 'home'
 }
 

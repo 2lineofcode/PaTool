@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { Activity01Icon, AlertCircleIcon, CheckmarkCircle02Icon, ChromeIcon, Layers01Icon, Mic01Icon, Queue01Icon, ServerStack01Icon, SubtitleIcon, TranslateIcon, UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -18,7 +19,7 @@ const serviceIcons: Record<string, typeof ServerStack01Icon> = {
 }
 
 export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, serviceError }: {
-  activity: JobActivity | null
+  activity: JobActivity | null | undefined
   services?: Service[]
   checkedAt?: string
   downloadsBytes?: number | null
@@ -59,7 +60,7 @@ export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, s
       <dl className="home-kpis">
         {cards.map(({ label, value, icon, detail, tone }) => <div className="home-kpi" key={label}>
           <dt>{label}<span className="home-kpi-icon" data-tone={tone}><HugeiconsIcon icon={icon} size={17} aria-hidden="true" /></span></dt>
-          <dd><strong>{value == null ? '—' : number.format(value)}</strong>{detail && <span>{detail}</span>}</dd>
+          <dd>{value != null || (detail ? summaryError : activity === null) ? <strong>{value == null ? '—' : number.format(value)}</strong> : <Skeleton className="my-1 h-7 w-10" />}{detail && <span>{detail}</span>}</dd>
         </div>)}
       </dl>
       {summaryError && <p className="home-message" role="status">Ringkasan hari ini belum bisa diperbarui.</p>}
@@ -78,7 +79,15 @@ export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, s
           <span className="app-icon" aria-hidden="true"><HugeiconsIcon icon={serviceIcons[service.id] ?? ServerStack01Icon} size={17} /></span>
           <div><strong>{service.name}</strong>{service.version && <span title={service.version}>{/^[a-f0-9]{20,}$/i.test(service.version) ? service.version.slice(0, 12) : service.version}</span>}</div>
           <Badge variant="outline" className={service.online ? 'status online' : 'status offline'}><i className="service-indicator" aria-hidden="true" />{service.online ? 'Online' : 'Offline'}</Badge>
-        </li>)}</ul> : <p className="home-message" role="status">{serviceError ? 'Status layanan belum tersedia.' : services ? 'Belum ada layanan.' : 'Memuat layanan…'}</p>}
+        </li>)}</ul> : serviceError || services
+          ? <p className="home-message" role="status">{serviceError ? 'Status layanan belum tersedia.' : 'Belum ada layanan.'}</p>
+          : <LoadingSkeleton label="Memuat layanan…">
+            {[1, 2, 3, 4, 5, 6].map(row => <div className="home-engine" key={row}>
+              <Skeleton className="size-9" />
+              <div className="grid gap-2"><Skeleton className="h-3 w-24" /><Skeleton className="h-2.5 w-14" /></div>
+              <Skeleton className="ml-auto h-5 w-14" />
+            </div>)}
+          </LoadingSkeleton>}
         {checkedAt && <footer className="home-detail-footer">
           {downloadsBytes != null && <span title="Ukuran total file di Downloads">Downloads · {downloadBytes(downloadsBytes)}</span>}
           <time dateTime={checkedAt}>Diperbarui {time.format(new Date(checkedAt))} WIB</time>

@@ -1,3 +1,4 @@
+import { LoadingLines } from '@/components/ui/skeleton'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -56,9 +57,10 @@ export function GpuDialog({ name }: { name: string }) {
         <Dialog.Title>nvidia-smi</Dialog.Title>
         <Dialog.Description className="sr-only">Status GPU {name}</Dialog.Description>
         {error && <p role="alert" className="destructive">{error}</p>}
+        {loading && !output && <LoadingLines label="Memuat info GPU…" count={6} className="rounded-lg border p-3" />}
         {output && <pre tabIndex={0} aria-label="Output nvidia-smi" className="max-h-[55svh] overflow-auto rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed">{output}</pre>}
         <div className="file-dialog-actions items-center">
-          {loading && <p role="status" className="mr-auto text-sm text-muted-foreground">Menjalankan nvidia-smi…</p>}
+          {loading && output && <span className="sr-only" role="status">Memperbarui info GPU…</span>}
           <Button type="button" variant="outline" disabled={loading} onClick={() => void load()}><HugeiconsIcon icon={RefreshIcon} aria-hidden="true" />Refresh</Button>
           <Dialog.Close asChild><Button type="button" variant="outline">Tutup</Button></Dialog.Close>
         </div>

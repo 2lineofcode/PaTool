@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -11,7 +12,7 @@ export default function HostTerminal({ open }: { open: boolean }) {
   const terminal = useRef<Terminal | null>(null)
   const socket = useRef<WebSocket | null>(null)
   const [available, setAvailable] = useState<boolean | null>(null)
-  const [status, setStatus] = useState('Memeriksa akses terminal…')
+  const [status, setStatus] = useState('')
   const [phase, setPhase] = useState<'idle' | 'connecting' | 'connected'>('idle')
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function HostTerminal({ open }: { open: boolean }) {
     }
     if (available !== null) return
     const controller = new AbortController()
-    setStatus('Memeriksa akses terminal…')
+    setStatus('')
     fetch('/api/terminal', { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error()
       const { available } = await response.json() as { available: boolean }
@@ -76,7 +77,8 @@ export default function HostTerminal({ open }: { open: boolean }) {
 
   return <>
     <div className="flex items-center justify-between gap-3">
-      <p className="text-sm text-muted-foreground" role="status">{status}</p>
+      {status ? <p className="text-sm text-muted-foreground" role="status">{status}</p>
+        : <LoadingSkeleton label="Memeriksa akses terminal…"><Skeleton className="h-3 w-40" /></LoadingSkeleton>}
       {phase !== 'idle' && <Button variant="outline" onClick={() => socket.current?.close()}>Putuskan</Button>}
     </div>
     <div className="min-h-0 flex-1 overflow-hidden rounded-md bg-[#111111] p-3">

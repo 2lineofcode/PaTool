@@ -6,11 +6,12 @@ import { ContextMenu, Dialog, Tabs, Toast, Tooltip } from 'radix-ui'
 import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow } from '@xyflow/react'
 import type { Connection, Edge, Node, NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import '@/workflow.css'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { WorkflowDetailSkeleton, WorkflowListSkeleton } from '@/components/workflow-loading'
 import { ConfirmDialog } from '@/components/confirm-action'
+import { ElapsedDuration } from '@/components/job-timing'
 import { MediaMetadata } from '@/components/media-metadata'
 import { mediaBitrate, mediaDuration, subtitleLanguage } from '@/lib/media-metadata'
 import { MediaPicker } from '@/components/media-picker'
@@ -18,8 +19,9 @@ import { isCompressVideo } from '@/lib/compression'
 import { jobFileURL } from '@/lib/job-actions'
 import { navigate } from '@/lib/navigation'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { defaultWorkflowSettings, WorkflowNodeOutput, WorkflowNodeSettings, WorkflowNodeStatus } from '@/components/workflow-node-settings'
-import { workflowKinds, workflowLabels, workflowRequest, workflowRunNodes, workflowStatus, workflowStepActive } from '@/lib/workflow'
+import { defaultWorkflowSettings, WorkflowNodeOutput, WorkflowNodeSettings, WorkflowNodeStatus, WorkflowNodeTiming } from '@/components/workflow-node-settings'
+import { WorkflowPresetSelect } from '@/components/workflow-preset-select'
+import { newWorkflowURL, workflowKinds, workflowLabels, workflowPresets, workflowRequest, workflowRunNodes, workflowStatus, workflowStepActive } from '@/lib/workflow'
 import type { WorkflowDefinition, WorkflowKind, WorkflowNode, WorkflowRecord, WorkflowRun, WorkflowStep } from '@/lib/workflow'
 
 const workflowIcons = { input: FolderOpenIcon, kiyo: Video01Icon, compress: Layers01Icon, subtitle: SubtitleIcon, sink: Download04Icon }
@@ -76,6 +78,7 @@ function GraphNode({ data, selected }: NodeProps<CanvasNode>) {
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {media && <MediaMetadata key={media} path={media} compact />}
     <WorkflowNodeStatus step={step} queued={queued} />
+    {kind !== 'input' && <WorkflowNodeTiming step={step} compact />}
     {kind !== 'input' && <Handle type="target" id="video" position={Position.Left} className={kind === 'sink' ? 'workflow-video-port' : undefined} aria-label="Masukan video" />}
     {kind !== 'sink' && <Handle type="source" id="video" position={Position.Right} className={kind === 'subtitle' ? 'workflow-video-port' : undefined} aria-label="Keluaran video" />}
     {kind === 'subtitle' && <Handle type="source" id="subtitle" position={Position.Right} className="workflow-srt-port" aria-label="Keluaran SRT" />}
@@ -84,14 +87,29 @@ function GraphNode({ data, selected }: NodeProps<CanvasNode>) {
 }
 const nodeTypes = { workflow: GraphNode }
 
+function runDuration(ms: number) {
+  return ms < 1000 ? '00:00:00' : mediaDuration(ms / 1000)
+}
+
+function WorkflowDurationBadge({ run }: { run: WorkflowRun }) {
+  if (run.status === 'done' && run.finishedAt != null && run.finishedAt >= run.startedAt) {
+    return <Badge variant="outline" className="workflow-card-duration">Durasi {runDuration(run.finishedAt - run.startedAt)}</Badge>
+  }
+  if (run.status === 'running' && workflowRunNodes(run).some(node => workflowStepActive(run.steps[node.id]))) {
+    return <Badge variant="outline" className="workflow-card-duration">
+      Durasi <ElapsedDuration key={run.startedAt} startedAt={run.startedAt} format={runDuration} />
+    </Badge>
+  }
+  return null
+}
+
 function WorkflowCardProgress({ run }: { run: WorkflowRun }) {
   const nodes = workflowRunNodes(run)
   const { edges } = run.definition
   if (run.status === 'done') {
     const outputs = run.outputs ?? []
-    const elapsed = run.finishedAt && run.finishedAt >= run.startedAt ? mediaDuration((run.finishedAt - run.startedAt) / 1000) : null
     return <div className="workflow-card-progress workflow-card-results">
-      <div><strong>{outputs.length ? `${outputs.length} file hasil` : 'Run selesai'}</strong>{elapsed && <span>Durasi {elapsed}</span>}</div>
+      <strong>{outputs.length ? `${outputs.length} file hasil` : 'Run selesai'}</strong>
       {outputs.length > 0 && <span title={outputs[0]}>{outputs[0].split('/').at(-1)}{outputs.length > 1 && ` +${outputs.length - 1} lainnya`}</span>}
     </div>
   }
@@ -103,10 +121,9 @@ function WorkflowCardProgress({ run }: { run: WorkflowRun }) {
     edges.every(edge => edge.target !== node.id || run.steps[edge.source]?.status === 'done')) :
     nodes.find(node => node.id === run.failedNode)
   if (!current) return null
-  const step = run.steps[current.id]
-  return <div className="workflow-card-progress" aria-label="Tahap workflow">
+  return <div className="workflow-card-progress" aria-label="Tahap pipeline">
     <strong>{workflowLabels[current.kind]}</strong>
-    <WorkflowNodeStatus step={step} queued={running} />
+    <WorkflowNodeStatus step={run.steps[current.id]} queued={running} />
   </div>
 }
 
@@ -121,9 +138,9 @@ function WorkflowCardMenuItems({ record, context = false, copying, onEdit, onCop
   const Item = context ? ContextMenu.Item : DropdownMenuItem
   const running = record.run?.status === 'running'
   return <>
-    <Item asChild><a href={`#workflow?id=${encodeURIComponent(record.id)}`}><HugeiconsIcon icon={FolderOpenIcon} size={16} aria-hidden="true" />Open</a></Item>
+    <Item asChild><a href={`#pipeline?id=${encodeURIComponent(record.id)}`}><HugeiconsIcon icon={FolderOpenIcon} size={16} aria-hidden="true" />Open</a></Item>
     <Item disabled={running} onSelect={onEdit}><HugeiconsIcon icon={Edit02Icon} size={16} aria-hidden="true" />Edit</Item>
-    <Item disabled={copying} onSelect={onCopy}><HugeiconsIcon icon={Copy01Icon} size={16} aria-hidden="true" />Copy Workflow</Item>
+    <Item disabled={copying} onSelect={onCopy}><HugeiconsIcon icon={Copy01Icon} size={16} aria-hidden="true" />Copy Pipeline</Item>
     <Item disabled={running} onSelect={onDelete} className="text-destructive" data-variant="destructive"><HugeiconsIcon icon={Delete02Icon} size={16} aria-hidden="true" />Delete</Item>
   </>
 }
@@ -192,40 +209,34 @@ function WorkflowList() {
     returnFocus.current = document.getElementById(`workflow-menu-${record.id}`)
     setName(record.definition.name); setEditError(''); setAction({ type, record })
   }
-  const presets = records?.filter(record => record.definition.nodes?.some(node => node.kind === 'input') &&
-    record.definition.nodes.some(node => node.kind === 'kiyo' || node.kind === 'compress' || node.kind === 'subtitle')) ?? []
+  const presets = workflowPresets(records ?? [])
   const query = search.trim().toLocaleLowerCase()
   const visible = records?.filter(record => record.definition.name.toLocaleLowerCase().includes(query))
   return <section aria-labelledby="workflow-list-heading">
     <header className="workflow-list-header">
       <div>
-        <h2 id="workflow-list-heading">Daftar workflow</h2>
-        {!!records?.length && <p role="status">{query ? `${visible?.length} dari ` : ''}{records.length} workflow</p>}
+        <h2 id="workflow-list-heading">Daftar pipeline</h2>
+        {!!records?.length && <p role="status">{query ? `${visible?.length} dari ` : ''}{records.length} pipeline</p>}
       </div>
       <div className="workflow-list-actions">
         {!!records?.length && <div className="workflow-search">
           <HugeiconsIcon icon={Search01Icon} size={16} aria-hidden="true" />
-          <Input type="search" aria-label="Cari workflow" placeholder="Cari workflow…" value={search} onChange={event => setSearch(event.target.value)} />
+          <Input type="search" aria-label="Cari pipeline" placeholder="Cari pipeline…" value={search} onChange={event => setSearch(event.target.value)} />
         </div>}
         <MediaPicker value="" label="Pilih video sumber" accepts={isCompressVideo}
-          trigger={<Button ref={newWorkflow}><HugeiconsIcon icon={Add01Icon} aria-hidden="true" />Workflow baru</Button>}
-          onChoose={source => navigate(`#workflow?${new URLSearchParams({ new: '', source, ...(preset ? { preset } : {}) })}`)}>
-          {presets.length > 0 && <label className="workflow-preset-field">Preset workflow
-            <select value={preset} onChange={event => setPreset(event.target.value)}>
-              <option value="">Mulai dari Input Source</option>
-              {presets.map(item => <option key={item.id} value={item.id}>{item.definition.name}</option>)}
-            </select>
-          </label>}
+          trigger={<Button ref={newWorkflow}><HugeiconsIcon icon={Add01Icon} aria-hidden="true" />Pipeline baru</Button>}
+          onChoose={source => navigate(newWorkflowURL(source, preset))}>
+          {presets.length > 0 && <WorkflowPresetSelect presets={presets} value={preset} onChange={setPreset} />}
         </MediaPicker>
       </div>
     </header>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {copyError && <p role="alert" className="text-destructive">{copyError}</p>}
-    {!records && !error && <p role="status">Memuat workflow…</p>}
+    {!records && !error && <WorkflowListSkeleton />}
     {visible?.length === 0 && <div className="workflow-list-empty">
       <span className="app-icon"><HugeiconsIcon icon={query ? Search01Icon : GitBranchIcon} size={20} aria-hidden="true" /></span>
-      <h3>{query ? 'Workflow tidak ditemukan' : 'Belum ada workflow'}</h3>
-      <p>{query ? 'Coba kata kunci lain.' : 'Buat workflow untuk menyusun langkah pemrosesan media.'}</p>
+      <h3>{query ? 'Pipeline tidak ditemukan' : 'Belum ada pipeline'}</h3>
+      <p>{query ? 'Coba kata kunci lain.' : 'Buat pipeline untuk menyusun langkah pemrosesan media.'}</p>
     </div>}
     {!!visible?.length && <ul className="workflow-list">{visible.map(record => {
       const menu = {
@@ -239,7 +250,7 @@ function WorkflowList() {
           <li className="workflow-list-card">
             <div className="workflow-card-head">
               <span className="app-icon"><HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" size={18} /></span>
-              <h3><a href={`#workflow?id=${encodeURIComponent(record.id)}`} className="workflow-card-link">{record.definition.name}</a></h3>
+              <h3><a href={`#pipeline?id=${encodeURIComponent(record.id)}`} className="workflow-card-link">{record.definition.name}</a></h3>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button id={`workflow-menu-${record.id}`} className="workflow-card-menu" variant="ghost" size="icon-sm" aria-label={`Aksi untuk ${record.definition.name}`}>
@@ -255,7 +266,7 @@ function WorkflowList() {
               <div><span>Run terakhir</span>
                 {record.run ? <time dateTime={new Date(record.run.startedAt).toISOString()}>{dayTime.format(record.run.startedAt)}</time> : <p>Belum pernah dijalankan</p>}
               </div>
-              {record.run && <Badge variant="outline" data-status={record.run.status}>{workflowStatus[record.run.status]}</Badge>}
+              {record.run && <Badge variant="outline" className="workflow-status-badge" data-status={record.run.status}>{workflowStatus[record.run.status]}</Badge>}
             </div>
             {record.run && <WorkflowCardProgress run={record.run} />}
             <div className="workflow-card-footer">
@@ -265,6 +276,7 @@ function WorkflowList() {
                   : `${record.definition.nodes?.length ?? 0} node`}
               </Badge>
               {!record.run && <Badge variant="outline">Draf</Badge>}
+              {record.run && <WorkflowDurationBadge run={record.run} />}
             </div>
           </li>
         </ContextMenu.Trigger>
@@ -283,12 +295,12 @@ function WorkflowList() {
           const target = returnFocus.current?.isConnected ? returnFocus.current : newWorkflow.current
           target?.focus()
         }}>
-          <Dialog.Title>Ubah nama workflow</Dialog.Title>
+          <Dialog.Title>Ubah nama pipeline</Dialog.Title>
           {action?.type === 'edit' && <form onSubmit={event => {
             event.preventDefault()
             if (!saving && name.trim() && name.trim() !== action.record.definition.name) void rename(action.record)
           }}>
-            <label htmlFor="workflow-rename">Nama workflow</label>
+            <label htmlFor="workflow-rename">Nama pipeline</label>
             <Input id="workflow-rename" value={name} maxLength={60} required disabled={saving} onChange={event => setName(event.target.value)} />
             {editError && <p role="alert" className="text-destructive">{editError}</p>}
             <div className="file-dialog-actions">
@@ -301,9 +313,9 @@ function WorkflowList() {
     </Dialog.Root>
     <ConfirmDialog returnFocus={returnFocus} onOpenChange={open => { if (!open) setAction(null) }}
       pending={action?.type === 'delete' ? {
-        title: 'Hapus workflow?',
-        description: `“${action.record.definition.name}” dan catatan run workflow akan dihapus. File sumber dan hasil tetap tersimpan.`,
-        confirmLabel: 'Hapus workflow',
+        title: 'Hapus pipeline?',
+        description: `“${action.record.definition.name}” dan catatan run pipeline akan dihapus. File sumber dan hasil tetap tersimpan.`,
+        confirmLabel: 'Hapus pipeline',
         onConfirm: async () => {
           const { id, version } = action.record
           await workflowRequest(`/${encodeURIComponent(id)}?${new URLSearchParams({ version: String(version) })}`, 'DELETE')
@@ -329,7 +341,7 @@ function WorkflowActionTooltip({ label, children }: { label: string; children: R
 function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; onNameChange: (name: string) => void }) {
   const [record, setRecord] = useState(initial)
   const [name, setName] = useState(initial.definition.name)
-  useEffect(() => { onNameChange(name.trim() || 'Workflow baru') }, [name, onNameChange])
+  useEffect(() => { onNameChange(name.trim() || 'Pipeline baru') }, [name, onNameChange])
   const [nodes, setNodes, onNodesChange] = useNodesState(makeNodes(initial.definition))
   const [edges, setEdges, onEdgesChange] = useEdgesState(makeEdges(initial.definition))
   const [selectedId, setSelectedId] = useState<string>()
@@ -423,7 +435,7 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
         setRecord(latest)
         setSavedDefinition(serializeDefinition(definition))
         if (!record.id) {
-          history.replaceState(null, '', `#workflow?id=${encodeURIComponent(latest.id)}`)
+          history.replaceState(null, '', `#pipeline?id=${encodeURIComponent(latest.id)}`)
         }
       }
       if (action !== 'save') setRecord(await workflowRequest<WorkflowRecord>(`/${latest.id}/${action}`, 'POST',
@@ -443,9 +455,14 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
     contextPoint.current = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
   }
 
-  return <section className="workflow-detail" aria-label="Detail workflow">
+  return <section className="workflow-detail" aria-label="Detail pipeline">
     <header className="workflow-toolbar">
-      <Input className="workflow-detail-name" aria-label="Nama workflow" maxLength={60} value={name} onChange={event => setName(event.target.value)} disabled={readOnly} />
+      <div className="workflow-detail-heading">
+        <Input className="workflow-detail-name" aria-label="Nama pipeline" maxLength={60} value={name} onChange={event => setName(event.target.value)} disabled={readOnly} />
+        <Badge variant="outline" className="workflow-status-badge" data-status={run?.status ?? 'draft'} role="status">
+          {run ? workflowStatus[run.status] : 'Draf'}
+        </Badge>
+      </div>
       <div className="workflow-actions">
         <Button type="button" variant="outline" disabled={!sourcePath} onClick={() => {
           if (!sourcePath) return
@@ -472,12 +489,12 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
                   <Dialog.Title>Run terakhir</Dialog.Title>
                   {run && <time dateTime={new Date(run.startedAt).toISOString()}>{dayTime.format(run.startedAt)}</time>}
                 </div>
-                {run && <Badge variant="outline" data-status={run.status}>{workflowStatus[run.status]}</Badge>}
+                {run && <Badge variant="outline" className="workflow-status-badge" data-status={run.status}>{workflowStatus[run.status]}</Badge>}
               </header>
               {run ? <>
-                <section aria-label="Tahap workflow">
+                <section aria-label="Tahap pipeline">
                   <div className="workflow-run-section-heading">
-                    <h3>{run.target ? 'Run satu node' : 'Tahap workflow'}</h3>
+                    <h3>{run.target ? 'Run satu node' : 'Tahap pipeline'}</h3>
                     <span role="status">{runNodes.filter(node => run.steps[node.id]?.status === 'done').length} dari {runNodes.length} selesai</span>
                   </div>
                   <ul className="workflow-run-list">
@@ -504,7 +521,7 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
                   </li>)}</ul>
                 </section>}
                 {retryError && <p className="text-destructive" role="alert">{retryError}</p>}
-              </> : <p>Workflow belum pernah dijalankan.</p>}
+              </> : <p>Pipeline belum pernah dijalankan.</p>}
               <div className="file-dialog-actions">
                 <Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close>
                 {retryable && <Button disabled={busy} onClick={() => void persist('retry')}>{busy ? 'Memulai…' : 'Coba lagi dari tahap gagal'}</Button>}
@@ -530,7 +547,7 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
     <Toast.Provider duration={4000} label="Notifikasi">
       <Toast.Root className="workflow-toast" type="foreground" open={showSavedToast} onOpenChange={setShowSavedToast}>
         <HugeiconsIcon icon={CheckmarkCircle02Icon} size={17} className="workflow-toast-icon" aria-hidden="true" />
-        <Toast.Title>Workflow tersimpan.</Toast.Title>
+        <Toast.Title>Pipeline tersimpan.</Toast.Title>
         <Toast.Close asChild><Button variant="ghost" size="icon-sm" aria-label="Tutup notifikasi"><HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" /></Button></Toast.Close>
       </Toast.Root>
       <Toast.Viewport className="workflow-toast-viewport" label="Notifikasi ({hotkey})" />
@@ -627,8 +644,8 @@ function LoadWorkflow({ id, source, onNameChange }: { id: string; source?: strin
       .then(setRecord).catch(error => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
   }, [id])
-  if (error) return <><p role="alert" className="text-destructive">{error}</p><a href="#workflow">Kembali ke daftar</a></>
-  return record ? <ReactFlowProvider><WorkflowDetail initial={source ? newWorkflow(source, record.definition) : record} onNameChange={onNameChange} /></ReactFlowProvider> : <p role="status">Memuat workflow…</p>
+  if (error) return <><p role="alert" className="text-destructive">{error}</p><a href="#pipeline">Kembali ke daftar</a></>
+  return record ? <ReactFlowProvider><WorkflowDetail initial={source ? newWorkflow(source, record.definition) : record} onNameChange={onNameChange} /></ReactFlowProvider> : <WorkflowDetailSkeleton />
 }
 
 export default function WorkflowPage({ query, onNameChange }: { query: string; onNameChange: (name: string) => void }) {
@@ -644,7 +661,7 @@ export default function WorkflowPage({ query, onNameChange }: { query: string; o
 
 function newWorkflow(source: string, preset?: WorkflowDefinition): WorkflowRecord {
   const basename = source.split('/').at(-1)!.replace(/\.[^.]+$/, '').trim()
-  const name = Array.from(basename).slice(0, 60).join('') || 'Workflow baru'
+  const name = Array.from(basename).slice(0, 60).join('') || 'Pipeline baru'
   const nodes: WorkflowNode[] = (preset?.nodes ?? []).filter(node => node.kind !== 'sink').map(node =>
     node.kind === 'input' ? { ...node, settings: { path: source } } : node)
   if (!nodes.some(node => node.kind === 'input')) nodes.unshift({ id: 'input-source', kind: 'input', position: { x: 0, y: 0 }, settings: { path: source } })

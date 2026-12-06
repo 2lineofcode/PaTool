@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
 import { ArrowRight01Icon, Layers01Icon, SubtitleIcon, UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -55,6 +56,12 @@ export function RecentJobs() {
       <Badge variant="outline" className="job-status" data-state={job.status}>{statuses[job.engine][job.status] ?? job.status}</Badge>
       <HugeiconsIcon icon={ArrowRight01Icon} size={16} aria-hidden="true" />
     </a>)}
-    {!error && !jobs?.length && <p className="home-message" role="status">{jobs === null ? 'Memuat riwayat…' : 'Belum ada job.'}</p>}
+    {!error && (jobs === null ? <LoadingSkeleton label="Memuat riwayat…">
+      {[1, 2, 3].map(row => <div className="home-job" key={row}>
+        <Skeleton className="size-9" />
+        <div className="grid gap-2"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-20" /></div>
+        <Skeleton className="ml-auto h-5 w-14" />
+      </div>)}
+    </LoadingSkeleton> : !jobs.length && <p className="home-message" role="status">Belum ada job.</p>)}
   </section>
 }

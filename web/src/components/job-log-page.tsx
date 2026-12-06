@@ -1,3 +1,4 @@
+import { LoadingLines } from '@/components/ui/skeleton'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 
@@ -81,9 +82,9 @@ export function JobLog({ engine, id, fallback, showBack = false }: {
         {content !== null && <Button variant="outline" onClick={() => void copyLog()}>{missing ? 'Salin detail' : 'Salin log'}</Button>}
       </div>
     </div>}
-    {missing && <p role="status" className="compress-hint">{fallback ? 'Log mesin tidak tersedia. Berikut detail yang tercatat di workflow.' : 'Log job tidak tersedia.'}</p>}
+    {missing && <p role="status" className="compress-hint">{fallback ? 'Log mesin tidak tersedia. Berikut detail yang tercatat di pipeline.' : 'Log job tidak tersedia.'}</p>}
     {error ? <p role="alert" className="destructive">{error}</p> : content !== null ?
       <pre ref={logElement} className="job-log" tabIndex={0} aria-label={missing ? 'Detail kegagalan' : 'Isi log'}>{content}</pre> :
-      !missing && <p role="status">Memuat log…</p>}
+      !missing && <LoadingLines label="Memuat log…" count={7} className="rounded-md border p-4" />}
   </>
 }

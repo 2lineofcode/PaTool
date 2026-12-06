@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useRef, useState } from 'react'
 import videojs from 'video.js'
 import type Player from 'video.js/dist/types/player'
@@ -14,6 +15,8 @@ export function VideoPreview({ path }: { path: string }) {
   const blob = useRef<string | null>(null)
   const loadRequest = useRef<AbortController | null>(null)
   const [subtitles, setSubtitles] = useState<Subtitle[]>([])
+  const [loadedVideo, setLoadedVideo] = useState('')
+  const [listedSubtitles, setListedSubtitles] = useState('')
   const [error, setError] = useState('')
   const [label, setLabel] = useState('Tanpa subtitle')
   const [choice, setChoice] = useState('')
@@ -24,7 +27,11 @@ export function VideoPreview({ path }: { path: string }) {
     container.current!.appendChild(element)
     const instance = videojs(element, { controls: true, fluid: true, aspectRatio: '16:9', preload: 'metadata', playbackRates: [0.5, 1, 1.25, 1.5, 2], html5: { nativeTextTracks: false }, sources: [{ src: `/api/files/stream?${new URLSearchParams({ path })}`, type: videoType(path)! }] })
     player.current = instance
-    instance.on('error', () => setError('Video tidak bisa diputar. Codec file mungkin tidak didukung browser.'))
+    instance.on('loadedmetadata', () => setLoadedVideo(path))
+    instance.on('error', () => {
+      setLoadedVideo(path)
+      setError('Video tidak bisa diputar. Codec file mungkin tidak didukung browser.')
+    })
     return () => {
       loadRequest.current?.abort(); instance.dispose(); player.current = null; remoteTrack.current = null
       if (blob.current) { URL.revokeObjectURL(blob.current); blob.current = null }
@@ -38,6 +45,7 @@ export function VideoPreview({ path }: { path: string }) {
       const entries: { name: string; directory: boolean; size: number }[] = await response.json()
       if (!controller.signal.aborted) setSubtitles(entries.filter(entry => !entry.directory && /\.(srt|vtt)$/i.test(entry.name)).map(entry => ({ name: entry.name, size: entry.size, path: [folder, entry.name].filter(Boolean).join('/') })))
     }).catch(() => { if (!controller.signal.aborted) setError('Daftar subtitle tidak bisa dimuat. Subtitle lokal tetap bisa dipilih.') })
+      .finally(() => { if (!controller.signal.aborted) setListedSubtitles(path) })
     return () => controller.abort()
   }, [path])
   function clearSubtitle() {
@@ -86,9 +94,23 @@ export function VideoPreview({ path }: { path: string }) {
     catch (e) { setError(e instanceof Error ? e.message : 'Subtitle gagal dimuat.') }
   }
   return <div className="video-preview">
-    <div ref={container} data-vjs-player />
-    <div className="subtitle-toolbar"><label htmlFor="video-subtitle">Subtitle</label><select id="video-subtitle" value={choice} onChange={event => void serverSubtitle(event.target.value)}><option value="">Tanpa subtitle</option>{choice === 'local' && <option value="local">{label}</option>}{subtitles.map(item => <option key={item.path} value={item.path}>{item.name}</option>)}</select><Button variant="outline" onClick={() => subtitleInput.current?.click()}>Load SRT / VTT</Button><input ref={subtitleInput} type="file" hidden accept=".srt,.vtt" aria-label="Load subtitle lokal" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void localSubtitle(file) }} /></div>
-    <p className="subtitle-state" role="status">{loading ? 'Memuat subtitle…' : label}</p>
+    <div className="relative aspect-video">
+      <div ref={container} data-vjs-player />
+      {loadedVideo !== path && <LoadingSkeleton label="Memuat video…" className="pointer-events-none absolute inset-0">
+        <Skeleton className="size-full" />
+      </LoadingSkeleton>}
+    </div>
+    <div className="subtitle-toolbar">
+      {listedSubtitles === path ? <>
+        <label htmlFor="video-subtitle">Subtitle</label>
+        <select id="video-subtitle" value={choice} onChange={event => void serverSubtitle(event.target.value)}><option value="">Tanpa subtitle</option>{choice === 'local' && <option value="local">{label}</option>}{subtitles.map(item => <option key={item.path} value={item.path}>{item.name}</option>)}</select>
+      </> : <LoadingSkeleton label="Memuat daftar subtitle…"><Skeleton className="h-8 w-32" /></LoadingSkeleton>}
+      <Button variant="outline" onClick={() => subtitleInput.current?.click()}>Load SRT / VTT</Button>
+      <input ref={subtitleInput} type="file" hidden accept=".srt,.vtt" aria-label="Load subtitle lokal" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void localSubtitle(file) }} />
+    </div>
+    {loading ? <LoadingSkeleton label="Memuat subtitle…" className="subtitle-state">
+      <Skeleton className="h-3 w-28" />
+    </LoadingSkeleton> : <p className="subtitle-state" role="status">{label}</p>}
     {error && <p className="destructive" role="alert">{error}</p>}
   </div>
 }

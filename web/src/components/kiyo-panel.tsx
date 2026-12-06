@@ -1,3 +1,4 @@
+import { ComparisonLoading, VideoLoading } from '@/components/media-loading'
 import { useStoredPreference } from '@/lib/use-stored-preference'
 import { useOutputConflict } from '@/components/use-output-conflict'
 import { JobCardActions } from '@/components/job-card-actions'
@@ -162,8 +163,8 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
         </div>
         <div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div>
       </Dialog.Content></Dialog.Portal>
-    </Dialog.Root> : comparison && <Suspense fallback={<p role="status">Memuat pembanding…</p>}><VideoComparison input={comparison.input} output={comparison.output} start={comparison.sample?.start ?? 0} duration={comparison.sample?.duration} onClose={() => setComparison(null)} details={summary(comparison).join(' · ')} /></Suspense>}
-    <Dialog.Root open={!!preview} onOpenChange={open => { if (!open) setPreview(null) }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog video-dialog"><Dialog.Title>Hasil {title}</Dialog.Title><Dialog.Description className="sr-only">Pratinjau hasil restorasi.</Dialog.Description>{preview && (isRestorePhoto(preview) ? <img className="file-image-preview" src={photoURL(preview)} alt="Foto hasil restorasi" /> : <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview key={preview} path={preview} /></Suspense>)}<div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div></Dialog.Content></Dialog.Portal></Dialog.Root>
+    </Dialog.Root> : comparison && <Suspense fallback={<ComparisonLoading />}><VideoComparison input={comparison.input} output={comparison.output} start={comparison.sample?.start ?? 0} duration={comparison.sample?.duration} onClose={() => setComparison(null)} details={summary(comparison).join(' · ')} /></Suspense>}
+    <Dialog.Root open={!!preview} onOpenChange={open => { if (!open) setPreview(null) }}><Dialog.Portal><Dialog.Overlay className="file-dialog-overlay" /><Dialog.Content className="file-dialog video-dialog"><Dialog.Title>Hasil {title}</Dialog.Title><Dialog.Description className="sr-only">Pratinjau hasil restorasi.</Dialog.Description>{preview && (isRestorePhoto(preview) ? <img className="file-image-preview" src={photoURL(preview)} alt="Foto hasil restorasi" /> : <Suspense fallback={<VideoLoading />}><VideoPreview key={preview} path={preview} /></Suspense>)}<div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div></Dialog.Content></Dialog.Portal></Dialog.Root>
     {outputConflict.dialog}
   </section>
 }

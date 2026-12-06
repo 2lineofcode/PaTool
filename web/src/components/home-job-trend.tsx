@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useMemo, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -108,6 +109,16 @@ export function HomeJobTrend({ trend, downloadsTrend, downloadsBytes, unavailabl
           undefined, <DownloadsTrendLine values={storage.values} max={storage.max} />)}
         <div className="trend-legend"><span><i data-series="downloads" />Ukuran tercatat</span></div>
       </div>
-    </div> : <p className="home-message" role="status">{unavailable ? 'Data tren belum tersedia.' : 'Memuat tren…'}</p>}
+    </div> : unavailable || trend ? <p className="home-message" role="status">Data tren belum tersedia.</p>
+      : <LoadingSkeleton label="Memuat tren…" className="trend-panels">
+        {[1, 2].map(panel => <div className="trend-body" key={panel}>
+          <Skeleton className="mb-4 h-6 w-24" />
+          <div className="flex h-36 items-end gap-2 border-b">
+            {[26, 42, 31, 55, 39, 62, 46, 74, 68].map(height =>
+              <Skeleton key={height} className="flex-1 rounded-b-none" style={{ height: `${height}%` }} />
+            )}
+          </div>
+        </div>)}
+      </LoadingSkeleton>}
   </section>
 }

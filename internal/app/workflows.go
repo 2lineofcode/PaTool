@@ -44,6 +44,7 @@ type workflowRun struct {
 }
 
 type workflowStep struct {
+	jobTimes
 	Status          string   `json:"status"`
 	JobID           string   `json:"jobId,omitempty"`
 	JobStatus       string   `json:"jobStatus,omitempty"`
@@ -142,7 +143,7 @@ func (s workflowStore) list(ctx context.Context, running bool) ([]workflowRecord
 	return records, rows.Err()
 }
 
-var errWorkflowChanged = errors.New("Workflow berubah. Muat ulang sebelum melanjutkan.")
+var errWorkflowChanged = errors.New("Pipeline berubah. Muat ulang sebelum melanjutkan.")
 
 func (s workflowStore) write(ctx context.Context, record *workflowRecord) error {
 	previous := record.Version
@@ -174,11 +175,11 @@ func (s workflowStore) write(ctx context.Context, record *workflowRecord) error 
 func replyWorkflow(w http.ResponseWriter, value any, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		http.Error(w, "Workflow tidak ditemukan.", http.StatusNotFound)
+		http.Error(w, "Pipeline tidak ditemukan.", http.StatusNotFound)
 	case errors.Is(err, errWorkflowChanged):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
-		http.Error(w, "Workflow tidak bisa dibaca atau disimpan.", http.StatusServiceUnavailable)
+		http.Error(w, "Pipeline tidak bisa dibaca atau disimpan.", http.StatusServiceUnavailable)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -203,11 +204,12 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 		record = existing
 	}
 	if r.Method == http.MethodGet {
+		s.fillArchivedStepTimes(ctx, record.Run)
 		replyWorkflow(w, record, nil)
 		return
 	}
 	if record.Run != nil && record.Run.Status == "running" {
-		http.Error(w, "Workflow sedang berjalan.", http.StatusConflict)
+		http.Error(w, "Pipeline sedang berjalan.", http.StatusConflict)
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -246,7 +248,7 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&payload); err != nil {
-			http.Error(w, "Definisi workflow tidak valid.", http.StatusBadRequest)
+			http.Error(w, "Definisi pipeline tidak valid.", http.StatusBadRequest)
 			return
 		}
 		if payload.Version != record.Version {
@@ -255,7 +257,7 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		payload.Definition.Name = strings.TrimSpace(payload.Definition.Name)
 		if len(payload.Definition.Name) == 0 || len(payload.Definition.Name) > 240 {
-			http.Error(w, "Masukkan nama workflow.", http.StatusBadRequest)
+			http.Error(w, "Masukkan nama pipeline.", http.StatusBadRequest)
 			return
 		}
 		if _, err := payload.Definition.order(false); err != nil {
@@ -289,8 +291,31 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.fillArchivedStepTimes(ctx, record.Run)
 	err := s.write(ctx, &record)
 	replyWorkflow(w, record, err)
+}
+
+func (s workflowStore) fillArchivedStepTimes(ctx context.Context, run *workflowRun) {
+	if run == nil {
+		return
+	}
+	for _, node := range run.Definition.Nodes {
+		step := run.Steps[node.ID]
+		if step.JobID == "" || (step.StartedAt != 0 && step.FinishedAt != 0) {
+			continue
+		}
+		var start, end sql.NullInt64
+		if err := s.db.QueryRowContext(ctx, "SELECT start_time,end_time FROM jobs WHERE engine=? AND id=?", node.Kind, step.JobID).Scan(&start, &end); err == nil {
+			if step.StartedAt == 0 {
+				step.StartedAt = start.Int64
+			}
+			if step.FinishedAt == 0 {
+				step.FinishedAt = end.Int64
+			}
+			run.Steps[node.ID] = step
+		}
+	}
 }
 
 func (s workflowStore) singleNodeRun(record workflowRecord, target string) (*workflowRun, error) {
@@ -318,6 +343,11 @@ func (s workflowStore) singleNodeRun(record workflowRecord, target string) (*wor
 				return nil, fmt.Errorf("Input Source berubah. Jalankan node sebelumnya dulu.")
 			}
 			steps[id] = workflowStep{Status: "done", Video: node.Settings.Path}
+			if id != input {
+				step := steps[id]
+				step.jobTimes = previous.Steps[id].jobTimes
+				steps[id] = step
+			}
 			break
 		}
 		if previous != nil {
@@ -331,8 +361,14 @@ func (s workflowStore) singleNodeRun(record workflowRecord, target string) (*wor
 		}
 		return nil, fmt.Errorf("Jalankan node sebelumnya dulu agar hasil masukannya tersedia dan sesuai pengaturan.")
 	}
+	started := time.Now().UnixMilli()
 	if err := s.checkInput(steps[input].Video); err != nil {
 		return nil, err
+	}
+	if definition.node(input).Kind == "input" {
+		step := steps[input]
+		step.jobTimes = jobTimes{StartedAt: started, FinishedAt: time.Now().UnixMilli()}
+		steps[input] = step
 	}
 	return &workflowRun{Status: "running", Target: target, Definition: definition, Steps: steps, StartedAt: time.Now().UnixMilli()}, nil
 }
@@ -401,7 +437,8 @@ func (s workflowStore) advance(ctx context.Context, record *workflowRecord) erro
 		case step.JobID != "":
 			var job workflowJob
 			var raw []byte
-			err := s.db.QueryRowContext(ctx, "SELECT data FROM jobs WHERE engine=? AND id=?", node.Kind, step.JobID).Scan(&raw)
+			var start, end sql.NullInt64
+			err := s.db.QueryRowContext(ctx, "SELECT data,start_time,end_time FROM jobs WHERE engine=? AND id=?", node.Kind, step.JobID).Scan(&raw, &start, &end)
 			if errors.Is(err, sql.ErrNoRows) {
 				run.fail(node.ID, "blocked", "Job tidak ditemukan di riwayat. Cek antrean sebelum memulai run baru.")
 				return s.write(ctx, record)
@@ -412,6 +449,10 @@ func (s workflowStore) advance(ctx context.Context, record *workflowRecord) erro
 			if err := json.Unmarshal(raw, &job); err != nil {
 				return err
 			}
+			timing := jobTimes{StartedAt: start.Int64, FinishedAt: end.Int64}
+			timingChanged := timing != step.jobTimes
+			step.jobTimes = timing
+			run.Steps[node.ID] = step
 			if job.Status == "done" || job.Status == "DONE_SUCCESSFUL" {
 				if !mutablePath(job.Output) {
 					run.fail(node.ID, "failed", "Job selesai tanpa path hasil yang valid.")
@@ -434,20 +475,26 @@ func (s workflowStore) advance(ctx context.Context, record *workflowRecord) erro
 				return s.write(ctx, record)
 			} else {
 				progress, phase := job.progress(node.Kind)
-				if job.Status == step.JobStatus && phase == step.Phase && reflect.DeepEqual(progress, step.Progress) {
+				if !timingChanged && job.Status == step.JobStatus && phase == step.Phase && reflect.DeepEqual(progress, step.Progress) {
 					return nil
 				}
 				step.JobStatus, step.Progress, step.Phase = job.Status, progress, phase
 			}
 		case node.Kind == "input":
+			started := time.Now().UnixMilli()
+			step.jobTimes = jobTimes{StartedAt: started}
 			if err := s.checkInput(node.Settings.Path); err != nil {
+				step.FinishedAt = time.Now().UnixMilli()
+				run.Steps[node.ID] = step
 				run.fail(node.ID, "failed", err.Error())
 				return s.write(ctx, record)
 			}
-			step = workflowStep{Status: "done", Video: node.Settings.Path}
+			step.Status, step.Video, step.FinishedAt = "done", node.Settings.Path, time.Now().UnixMilli()
 		case node.Kind == "sink":
 			// Existing graphs can keep their Sink Output as a reference to upstream files.
-			step = workflowStep{Status: "done", Outputs: workflowPaths(video, subtitle)}
+			started := time.Now().UnixMilli()
+			step.Status, step.Outputs = "done", workflowPaths(video, subtitle)
+			step.jobTimes = jobTimes{StartedAt: started, FinishedAt: time.Now().UnixMilli()}
 		default:
 			// Reserve the dispatch before calling engines that do not support idempotency keys.
 			run.Steps[node.ID] = workflowStep{Status: "submitting"}

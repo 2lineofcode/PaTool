@@ -25,6 +25,8 @@ export type WorkflowDefinition = { name: string; nodes: WorkflowNode[]; edges: W
 export type WorkflowStep = {
   status: 'submitting' | 'running' | 'done' | 'failed' | 'blocked'
   jobId?: string
+  startedAt?: number
+  finishedAt?: number
   jobStatus?: string
   phase?: string
   progress?: number
@@ -46,6 +48,15 @@ export type WorkflowRun = {
 }
 export type WorkflowRecord = { id: string; version: number; definition: WorkflowDefinition; run?: WorkflowRun }
 
+export function workflowPresets(records: WorkflowRecord[]) {
+  return records.filter(({ definition: { nodes } }) => nodes?.some(node => node.kind === 'input') &&
+    nodes.some(node => node.kind === 'kiyo' || node.kind === 'compress' || node.kind === 'subtitle'))
+}
+
+export function newWorkflowURL(source: string, preset: string) {
+  return `#pipeline?${new URLSearchParams({ new: '', source, ...(preset ? { preset } : {}) })}`
+}
+
 export function workflowRunNodes(run: WorkflowRun) {
   return run.target ? run.definition.nodes.filter(node => node.id === run.target) : run.definition.nodes
 }
@@ -63,6 +74,6 @@ export async function workflowRequest<T>(path = '', method = 'GET', data?: unkno
     method, cache: 'no-store', signal,
     ...(data === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   })
-  if (!response.ok) throw new Error((await response.text()).trim() || 'Workflow tidak bisa dimuat.')
+  if (!response.ok) throw new Error((await response.text()).trim() || 'Pipeline tidak bisa dimuat.')
   return response.json() as Promise<T>
 }

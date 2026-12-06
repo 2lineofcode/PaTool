@@ -88,7 +88,7 @@ func TestWorkflowRunsAndResumesFailedStage(t *testing.T) {
 			}
 		}
 		// Existing submission handlers return a durable ID and the archive updates status.
-		if err := history.save(engine, job.ID, job.Status, map[string]any{"id": job.ID, "status": job.Status, "output": job.Output, "error": job.Error}, nil, jobTimes{}); err != nil {
+		if err := history.save(engine, job.ID, job.Status, map[string]any{"id": job.ID, "status": job.Status, "output": job.Output, "error": job.Error}, nil, jobTimes{StartedAt: 1000, FinishedAt: 4500}); err != nil {
 			t.Fatal(err)
 		}
 		if job.Status == "cancelled" {
@@ -181,6 +181,26 @@ func TestWorkflowRunsAndResumesFailedStage(t *testing.T) {
 	if done.Run.Status != "done" || !reflect.DeepEqual(jobs, []string{"kiyo", "compress", "subtitle", "subtitle"}) ||
 		!reflect.DeepEqual(done.Run.Outputs, []string{"compress.mp4", "subtitle.srt"}) {
 		t.Fatalf("run: %+v; submissions: %v", done.Run, jobs)
+	}
+	if source := done.Run.Steps["source"]; source.StartedAt <= 0 || source.FinishedAt < source.StartedAt {
+		t.Fatalf("input timing: %+v", source.jobTimes)
+	}
+	compress := done.Run.Steps["compress"]
+	if compress.StartedAt != 1000 || compress.FinishedAt != 4500 {
+		t.Fatalf("archived job timing: %+v", compress.jobTimes)
+	}
+	compress.jobTimes = jobTimes{}
+	done.Run.Steps["compress"] = compress
+	if err := store.write(ctx, &done); err != nil {
+		t.Fatal(err)
+	}
+	legacy := request("GET", record.ID, "", nil, 200)
+	if step := legacy.Run.Steps["compress"]; step.StartedAt != 1000 || step.FinishedAt != 4500 {
+		t.Fatalf("legacy run timing: %+v", step.jobTimes)
+	}
+	done = request("PUT", record.ID, "", map[string]any{"version": done.Version, "definition": definition}, 200)
+	if step := done.Run.Steps["compress"]; step.StartedAt != 1000 || step.FinishedAt != 4500 {
+		t.Fatalf("legacy run timing after save: %+v", step.jobTimes)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "final", "episode.mp4")); !os.IsNotExist(err) {
 		t.Fatalf("legacy sink created another file: %v", err)

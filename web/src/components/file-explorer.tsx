@@ -1,9 +1,11 @@
+import { LoadingLines, LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
+import { ComparisonLoading, VideoLoading } from '@/components/media-loading'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent, PointerEvent } from 'react'
 import { ContextMenu, Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
-import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, FolderAddIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
+import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, FolderAddIcon, GitBranchIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
 import { navigate } from '@/lib/navigation'
 import { Button } from '@/components/ui/button'
 import { isSubtitleMedia } from '@/lib/subtitle-jobs'
@@ -12,6 +14,7 @@ import { videoType } from '@/lib/subtitles'
 import { MediaMetadata } from '@/components/media-metadata'
 import { FileTrash } from '@/components/file-trash'
 import { SubtitleViewer } from '@/components/subtitle-viewer'
+import { FileWorkflowForm } from '@/components/workflow-preset-select'
 import { Input } from '@/components/ui/input'
 import { fileKind, fileShortcut, isRestorePhoto, matchesFile, selectFiles, topLevelPaths, parseFileView, pathsToMove } from '@/lib/file-selection'
 import type { FileFilter, FileView } from '@/lib/file-selection'
@@ -82,6 +85,19 @@ function previewMode(item: Item) {
   return 'text'
 }
 
+function FileLoading({ label, count = 6, compact = false, grid = false }: { label: string; count?: number; compact?: boolean; grid?: boolean }) {
+  return <LoadingSkeleton label={label} className={grid ? 'view-grid' : undefined}>
+    {Array.from({ length: count }, (_, index) => <div key={index} className={compact ? 'flex h-8 items-center gap-2 px-2' : 'file-item'}>
+      <div className={grid ? 'file-primary items-center' : 'flex min-w-0 items-center gap-2'}>
+        <Skeleton className={grid ? 'size-10' : 'size-4 shrink-0'} />
+        <Skeleton className="h-3 w-1/2" />
+      </div>
+      {!compact && <Skeleton className="h-3 w-12" />}
+      {!compact && !grid && <Skeleton className="file-date h-3 w-24" />}
+    </div>)}
+  </LoadingSkeleton>
+}
+
 function TextPreview({ path }: { path: string }) {
   const [preview, setPreview] = useState<{ text: string; truncated: boolean }>()
   const [error, setError] = useState('')
@@ -101,7 +117,7 @@ function TextPreview({ path }: { path: string }) {
     <p role="status" className="text-sm text-muted-foreground">{error}</p>
     <Button variant="outline" asChild><a href={`/api/files/download?${query(path)}`}>Download file</a></Button>
   </div>
-  if (!preview) return <p role="status">Memuat preview…</p>
+  if (!preview) return <LoadingLines label="Memuat preview…" count={6} className="rounded-md border p-4" />
   if (!preview.text) return <p className="text-sm text-muted-foreground">File kosong.</p>
   return <>
     <pre className="file-text-preview" tabIndex={0} aria-label="Isi file">{preview.text}</pre>
@@ -127,7 +143,7 @@ function TreeNode({ item, depth, render, search, filter, revision }: { item: Ite
   }, [expanded, item.path, revision])
   const expand = item.directory ? <button type="button" className="tree-expander" aria-label={`${expanded ? 'Tutup' : 'Perluas'} ${item.name}`} aria-expanded={expanded} onClick={event => { event.stopPropagation(); setExpanded(value => !value) }}><HugeiconsIcon icon={expanded ? ArrowDown01Icon : ArrowRight01Icon} size={16} /></button> : <span className="tree-spacer" />
   const visible = children?.filter(child => matchesFile(child, search, filter))
-  return <>{render(item, depth, expand)}{expanded && <div className="tree-children">{error ? <span className="tree-message" role="alert">{error}</span> : !visible ? <span className="tree-message">Memuat…</span> : visible.length === 0 ? <span className="tree-message">Tidak ada item.</span> : visible.map(child => <TreeNode key={child.path} item={child} depth={depth + 1} render={render} search={search} filter={filter} revision={revision} />)}</div>}</>
+  return <>{render(item, depth, expand)}{expanded && <div className="tree-children">{error ? <span className="tree-message" role="alert">{error}</span> : !visible ? <FileLoading label="Memuat folder…" count={3} compact /> : visible.length === 0 ? <span className="tree-message">Tidak ada item.</span> : visible.map(child => <TreeNode key={child.path} item={child} depth={depth + 1} render={render} search={search} filter={filter} revision={revision} />)}</div>}</>
 }
 
 const minColumnWidth = 220
@@ -218,7 +234,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const [cutPaths, setCutPaths] = useState<string[]>([])
   const [dragPaths, setDragPaths] = useState<string[]>([])
   const [dropTarget, setDropTarget] = useState<string>()
-  const [fileModal, setModal] = useState<'info' | 'rename' | 'delete' | 'mkdir' | 'trash' | ReturnType<typeof previewMode> | 'media-info' | 'preview-copy' | 'embed-subtitle' | null>(null)
+  const [fileModal, setModal] = useState<'info' | 'rename' | 'delete' | 'mkdir' | 'trash' | ReturnType<typeof previewMode> | 'media-info' | 'preview-copy' | 'embed-subtitle' | 'workflow' | null>(null)
   const [comparisonFiles, setComparisonFiles] = useState<[Item, Item] | null>(null)
   const modal = comparisonFiles ? 'compare' : fileModal
   const isFilePreview = modal === 'video' || modal === 'image' || modal === 'subtitle' || modal === 'text'
@@ -264,6 +280,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const infoMode = selected.length === 1 && chosen[0] && !chosen[0].directory && isCompressVideo(chosen[0].name) ? 'media-info' : 'info'
   const chosenPreview = chosen.length === 1 && !chosen[0].directory ? previewMode(chosen[0]) : null
   const previewSource = selected.length === 1 && chosen[0] && fileKind(chosen[0]) === 'video' ? chosen[0] : undefined
+  const canProcessVideo = chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name)
   useEffect(() => {
     const pop = () => {
       const path = currentFolder()
@@ -677,11 +694,27 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name) && <ContextMenu.Sub>
           <ContextMenu.SubTrigger><HugeiconsIcon icon={Layers01Icon} size={16} />Actions<HugeiconsIcon className="file-context-chevron" icon={ArrowRight01Icon} size={14} /></ContextMenu.SubTrigger>
           <ContextMenu.Portal><ContextMenu.SubContent className="file-context" sideOffset={4} collisionPadding={8}>
-        {chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('media', chosen[0].path); url.hash = 'subtitle'; navigate(url) }}><HugeiconsIcon icon={SubtitleIcon} size={16} />Buat subtitle</ContextMenu.Item>}
-        {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'kiyo'; navigate(url) }}><HugeiconsIcon icon={Video01Icon} size={16} />Kiyo / LTX</ContextMenu.Item>}
-        {chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'compress'; navigate(url) }}><HugeiconsIcon icon={Layers01Icon} size={16} />Compress</ContextMenu.Item>}
-        {chosen.length === 1 && videoType(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('video')}><HugeiconsIcon icon={PlayIcon} size={16} />Play video</ContextMenu.Item>}
-        {previewSource && <ContextMenu.Item disabled={busy} aria-keyshortcuts="Meta+C" onSelect={() => void repairPreview()}><HugeiconsIcon icon={Video01Icon} size={16} />Buat salinan preview<kbd aria-hidden="true">⌘C</kbd></ContextMenu.Item>}
+            {canProcessVideo && <>
+              <ContextMenu.Item disabled={busy} onSelect={() => {
+                dialogTrigger.current = fileRows(fileArea.current ?? undefined).find(row => row.dataset.fileItem === chosen[0].path) ?? fileArea.current
+                setName(chosen[0].path)
+                setModal('workflow')
+              }}><HugeiconsIcon icon={GitBranchIcon} size={16} />Buat pipeline</ContextMenu.Item>
+              <ContextMenu.Separator />
+            </>}
+            {previewSource && <>
+              <ContextMenu.Item disabled={busy} aria-keyshortcuts="Meta+C" onSelect={() => void repairPreview()}><HugeiconsIcon icon={Video01Icon} size={16} />Buat salinan preview<kbd aria-hidden="true">⌘C</kbd></ContextMenu.Item>
+              <ContextMenu.Separator />
+            </>}
+            <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('media', chosen[0].path); url.hash = 'subtitle'; navigate(url) }}><HugeiconsIcon icon={SubtitleIcon} size={16} />Run Job Subtitle</ContextMenu.Item>
+            {canProcessVideo && <>
+              <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'kiyo'; navigate(url) }}><HugeiconsIcon icon={Video01Icon} size={16} />Run Job Kiyo / LTX</ContextMenu.Item>
+              <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'compress'; navigate(url) }}><HugeiconsIcon icon={Layers01Icon} size={16} />Run Job Compress</ContextMenu.Item>
+            </>}
+            {videoType(chosen[0].name) && <>
+              <ContextMenu.Separator />
+              <ContextMenu.Item onSelect={() => setModal('video')}><HugeiconsIcon icon={PlayIcon} size={16} />Play video</ContextMenu.Item>
+            </>}
           </ContextMenu.SubContent></ContextMenu.Portal>
         </ContextMenu.Sub>}
         {chosen.length === 1 && /\.(srt|vtt)$/i.test(chosen[0].name) && <ContextMenu.Item onSelect={() => setModal('subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Buka subtitle</ContextMenu.Item>}
@@ -689,7 +722,11 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {chosen.length === 1 && !chosen[0].directory && (isSubtitleMedia(chosen[0].name) || /\.(srt|vtt)$/i.test(chosen[0].name)) && <ContextMenu.Separator />}
         <ContextMenu.Item onSelect={() => showModal('info')}><HugeiconsIcon icon={InformationCircleIcon} size={16} />Info file</ContextMenu.Item>
         <ContextMenu.Item disabled={selected.length !== 1} onSelect={() => showModal('rename')}><HugeiconsIcon icon={Edit02Icon} size={16} />{chosen.length === 1 && chosen[0].directory ? 'Rename folder' : 'Rename'}</ContextMenu.Item>
-        {chosen.length === 1 && !chosen[0].directory && /\.(mp4|mkv)$/i.test(chosen[0].name) && <ContextMenu.Item disabled={busy} onSelect={() => void wrapVideo(chosen[0])}><HugeiconsIcon icon={FolderAddIcon} size={16} />Jadiin Folder</ContextMenu.Item>}
+        {chosen.length === 1 && !chosen[0].directory && /\.(mp4|mkv)$/i.test(chosen[0].name) && <>
+          <ContextMenu.Separator />
+          <ContextMenu.Item disabled={busy} onSelect={() => void wrapVideo(chosen[0])}><HugeiconsIcon icon={FolderAddIcon} size={16} />Jadikan folder</ContextMenu.Item>
+          <ContextMenu.Separator />
+        </>}
         <ContextMenu.Item disabled={busy} onSelect={cut}><HugeiconsIcon icon={ScissorsIcon} size={16} />Potong</ContextMenu.Item>
         {active && canCompare && <ContextMenu.Item disabled={busy} onSelect={() => showModal('compare')}><HugeiconsIcon icon={Layers01Icon} size={16} />Bandingkan video</ContextMenu.Item>}
         {active && canEmbed && <ContextMenu.Item disabled={busy} onSelect={() => showModal('embed-subtitle')}><HugeiconsIcon icon={SubtitleIcon} size={16} />Tanam subtitle</ContextMenu.Item>}
@@ -832,14 +869,14 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           const visible = items?.filter(item => matchesFile(item, '', filter))
           return <>
             <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
-            <div className="file-column-items" role="listbox" aria-label={folderLabel(path)} aria-multiselectable="true" onKeyDown={shortcuts}>
-              {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <p className="file-column-message" role="status">Memuat…</p> : visible.map(item => renderItem(item))}
+            <div className="file-column-items" role={visible ? 'listbox' : undefined} aria-label={visible ? folderLabel(path) : undefined} aria-multiselectable={visible ? true : undefined} onKeyDown={shortcuts}>
+              {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <FileLoading label="Memuat folder…" count={5} compact /> : visible.map(item => renderItem(item))}
             </div>
             {visible && !visible.length && (current ? !error && emptyState(!!items?.length) : !columnError && <p className="file-column-message">{items?.length ? 'Tidak ada item yang cocok.' : 'Folder kosong.'}</p>)}
           </>
         }}</FileColumn>
       })}
-    </div> : error ? null : entries === null ? <div className="files-empty files-empty-state" role="status">{search.trim() ? 'Mencari di subfolder…' : 'Memuat file…'}</div> : !filtered.length ? emptyState(!!search.trim() || entries.length > 0) : <>
+    </div> : error ? null : entries === null ? <FileLoading label={search.trim() ? 'Mencari di subfolder…' : 'Memuat file…'} grid={view === 'grid'} /> : !filtered.length ? emptyState(!!search.trim() || entries.length > 0) : <>
       {view !== 'grid' && <div className="file-list-heading"><span>Nama</span><span>Ukuran</span><span>Diubah</span></div>}
       <div ref={container} className={`file-items view-${view === 'columns' ? 'list' : view}`} role="listbox" aria-label="Daftar file" aria-multiselectable="true" onKeyDown={shortcuts}>
         {filtered.map(item => view === 'tree' && !search.trim() ? <TreeNode key={item.path} item={item} depth={0} render={renderItem} search={search} filter={filter} revision={listingRevision} /> : renderItem(item))}
@@ -856,7 +893,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         <ContextMenu.Item onSelect={() => setRevision(value => value + 1)}><HugeiconsIcon icon={RefreshIcon} size={16} />Refresh</ContextMenu.Item>
       </ContextMenu.Content></ContextMenu.Portal>
     </ContextMenu.Root>
-    {comparisonFiles && <Suspense fallback={<p role="status">Memuat pembanding…</p>}>
+    {comparisonFiles && <Suspense fallback={<ComparisonLoading />}>
       <VideoComparison input={comparisonFiles[0].path} output={comparisonFiles[1].path} fileNames={[comparisonFiles[0].name, comparisonFiles[1].name]}
         onClose={() => setComparisonFiles(null)} onCloseAutoFocus={restoreDialogFocus} />
     </Suspense>}
@@ -868,7 +905,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           confirmTrash.current.focus()
         }}
         onCloseAutoFocus={restoreDialogFocus}>
-        {modal === 'trash' ? <>
+        {modal === 'workflow' ? <FileWorkflowForm source={name} /> : modal === 'trash' ? <>
           <Dialog.Title>Trash</Dialog.Title>
           <Dialog.Description>Item dihapus permanen 3 hari setelah dipindahkan ke Trash.</Dialog.Description>
           <FileTrash busy={busy} setBusy={setBusy} onRestore={() => setRevision(value => value + 1)} />
@@ -884,7 +921,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           <Dialog.Title>{modal === 'embed-subtitle' ? 'Tanam subtitle' : modal === 'media-info' ? 'Video info' : isFilePreview ? chosen[0]?.name ?? 'Preview file' : modal === 'info' ? 'Info file' : modal === 'mkdir' ? 'New Folder' : modal === 'rename' ? chosen[0]?.directory ? 'Rename folder' : 'Rename' : 'Pindahkan ke Trash'}</Dialog.Title>
           <Dialog.Description className={modal === 'media-info' ? 'media-info-path' : isFilePreview ? 'sr-only' : undefined}>{modal === 'media-info' || isFilePreview ? `Downloads/${chosen[0]?.path ?? ''}` : modal === 'delete' ? `${topLevelPaths(selected).length} item beserta isinya bisa dipulihkan dari Trash dalam 3 hari.` : modal === 'mkdir' ? 'Buat folder di lokasi yang sedang dibuka.' : modal === 'rename' ? chosen[0]?.directory ? 'Masukkan nama folder baru.' : 'Masukkan nama baru, termasuk ekstensi file.' : `${chosen.length} item dipilih.`}</Dialog.Description>
           {modal === 'media-info' && chosen[0] && <MediaMetadata key={chosen[0].path} path={chosen[0].path} />}
-          {modal === 'video' && chosen[0] && <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview key={chosen[0].path} path={chosen[0].path} /></Suspense>}
+          {modal === 'video' && chosen[0] && <Suspense fallback={<VideoLoading />}><VideoPreview key={chosen[0].path} path={chosen[0].path} /></Suspense>}
           {modal === 'image' && chosen[0] && <ImagePreview key={chosen[0].path} item={chosen[0]} />}
           {modal === 'subtitle' && chosen[0] && <SubtitleViewer key={chosen[0].path} path={chosen[0].path} size={chosen[0].size} />}
           {modal === 'text' && chosen[0] && <TextPreview key={chosen[0].path} path={chosen[0].path} />}

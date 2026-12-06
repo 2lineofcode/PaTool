@@ -1,8 +1,10 @@
+import { ComparisonLoading, VideoLoading } from '@/components/media-loading'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Download04Icon, File01Icon, LayoutTwoColumnIcon, ViewIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Dialog } from 'radix-ui'
 import { JobLog } from '@/components/job-log-page'
+import { JobTiming } from '@/components/job-timing'
 import { MediaMetadata } from '@/components/media-metadata'
 import { MediaPicker } from '@/components/media-picker'
 import { SubtitleViewer } from '@/components/subtitle-viewer'
@@ -52,6 +54,13 @@ export function WorkflowNodeStatus({ step, queued = false, idleLabel = 'Siap' }:
       <span style={percent === undefined ? undefined : { width: percent + '%' }} />
     </div>}
   </div>
+}
+
+export function WorkflowNodeTiming({ step, compact }: { step?: WorkflowStep; compact?: boolean }) {
+  if (!step || (!step.startedAt && !step.finishedAt && (step.status === 'running' || step.status === 'submitting'))) return null
+  const { startedAt, finishedAt } = step
+  const durationMs = startedAt != null && finishedAt != null && finishedAt >= startedAt ? finishedAt - startedAt : undefined
+  return <JobTiming compact={compact} job={{ startedAt, finishedAt, durationMs, status: workflowStepActive(step) ? 'running' : step.status === 'running' ? 'queued' : step.status }} />
 }
 
 export function WorkflowNodeSettings({ node, onChange, disabled }: {
@@ -138,6 +147,7 @@ export function WorkflowNodeOutput({ kind, source, previousVideo, step, queued }
     </div>
     {(step || queued) && <div className="workflow-output-state">
       <WorkflowNodeStatus step={step} queued={queued} />
+      {!input && <WorkflowNodeTiming step={step} />}
       {step?.error && <p role="status" className="text-destructive">{step.error}</p>}
       {stopped && (step.error || (engine && step.jobId)) && <div className="workflow-output-log">
         <Dialog.Root>
@@ -183,7 +193,7 @@ function WorkflowOutputFile({ path, compareWith }: { path: string; compareWith?:
           <Dialog.Overlay className="file-dialog-overlay" />
           <Dialog.Content className={`file-dialog ${video ? 'video-dialog' : 'subtitle-dialog'}`} aria-describedby={undefined}>
             <Dialog.Title>{name}</Dialog.Title>
-            {video ? <Suspense fallback={<p role="status">Memuat player…</p>}><VideoPreview path={path} /></Suspense> :
+            {video ? <Suspense fallback={<VideoLoading />}><VideoPreview path={path} /></Suspense> :
               <SubtitleViewer path={path} />}
             <div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div>
           </Dialog.Content>
@@ -193,7 +203,7 @@ function WorkflowOutputFile({ path, compareWith }: { path: string; compareWith?:
         <Button ref={compareButton} variant="outline" size="sm" onClick={() => setComparing(true)}>
           <HugeiconsIcon icon={LayoutTwoColumnIcon} aria-hidden="true" />Bandingkan
         </Button>
-        {comparing && <Suspense fallback={<p role="status">Memuat pembanding…</p>}>
+        {comparing && <Suspense fallback={<ComparisonLoading />}>
           <VideoComparison input={compareWith} output={path} onClose={() => setComparing(false)}
             onCloseAutoFocus={event => { event.preventDefault(); compareButton.current?.focus() }} />
         </Suspense>}

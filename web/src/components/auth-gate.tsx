@@ -1,3 +1,4 @@
+import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ClapperboardIcon } from '@hugeicons/core-free-icons'
@@ -47,7 +48,17 @@ export function AuthGate() {
     if (!response.ok) throw new Error('Logout gagal. Coba lagi.')
     setPassword(''); setError(''); await refresh()
   }
-  if (status?.authenticated) return <Suspense fallback={<div className="auth-screen">Memuat…</div>}><App onLogout={logout} /></Suspense>
+  if (status?.authenticated) return <Suspense fallback={<LoadingSkeleton label="Memuat aplikasi…" className="workspace-shell">
+    <div className="mini-sidebar" aria-hidden="true">
+      {[1, 2, 3, 4].map(item => <Skeleton key={item} className="size-9" />)}
+    </div>
+    <div className="workspace-body">
+      <div className="topbar"><Skeleton className="h-5 w-32" /></div>
+      <div className="grid grid-cols-3 gap-3 py-4">
+        {[1, 2, 3].map(card => <Skeleton key={card} className="h-28" />)}
+      </div>
+    </div>
+  </LoadingSkeleton>}><App onLogout={logout} /></Suspense>
   return <div className="auth-screen"><div className="auth-theme"><ThemeSwitch /></div><section className="auth-card" aria-label={status?.setupRequired ? 'Buat akun' : 'Login'}>
     <div className="auth-brand"><HugeiconsIcon icon={ClapperboardIcon} size={26} /><span>patool</span></div>
     <h1>{status?.setupRequired ? 'Buat akun' : 'Login'}</h1>
@@ -57,6 +68,10 @@ export function AuthGate() {
       <label htmlFor="auth-password">Password</label><Input id="auth-password" type="password" autoComplete={status.setupRequired ? 'new-password' : 'current-password'} maxLength={1024} required value={password} disabled={busy} onChange={event => setPassword(event.target.value)} />
       {error && <p role="alert" className="destructive">{error}</p>}
       <Button type="submit" disabled={busy}>{busy ? 'Memproses…' : status.setupRequired ? 'Buat akun' : 'Masuk'}</Button>
-    </form> : <>{error ? <><p role="alert" className="destructive">{error}</p><Button variant="outline" onClick={() => void refresh()}>Coba lagi</Button></> : <p role="status">Memuat…</p>}</>}
+    </form> : <>{error ? <><p role="alert" className="destructive">{error}</p><Button variant="outline" onClick={() => void refresh()}>Coba lagi</Button></> : <LoadingSkeleton label="Memeriksa sesi…" className="grid gap-3">
+      <Skeleton className="h-3 w-20" /><Skeleton className="h-8 w-full" />
+      <Skeleton className="h-3 w-16" /><Skeleton className="h-8 w-full" />
+      <Skeleton className="mt-2 h-8 w-full" />
+    </LoadingSkeleton>}</>}
   </section></div>
 }
