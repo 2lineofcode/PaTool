@@ -176,7 +176,16 @@ func TestWorkflowRunsAndResumesFailedStage(t *testing.T) {
 	definition.Name = "Rilis baru"
 	renamed := request("PUT", record.ID, "", map[string]any{"version": failed.Version, "definition": definition}, 200)
 	request("POST", record.ID, "retry", map[string]any{"version": failed.Version}, 409)
-	request("POST", record.ID, "retry", map[string]any{"version": renamed.Version}, 200)
+	request("POST", record.ID, "retry", map[string]any{"version": renamed.Version, "nodeId": "compress"}, 409)
+	video := filepath.Join(dir, "compress.mp4")
+	if err := os.Rename(video, video+".missing"); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", record.ID, "retry", map[string]any{"version": renamed.Version, "nodeId": "subtitle"}, 409)
+	if err := os.Rename(video+".missing", video); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", record.ID, "retry", map[string]any{"version": renamed.Version, "nodeId": "subtitle"}, 200)
 	done := drive()
 	if done.Run.Status != "done" || !reflect.DeepEqual(jobs, []string{"kiyo", "compress", "subtitle", "subtitle"}) ||
 		!reflect.DeepEqual(done.Run.Outputs, []string{"compress.mp4", "subtitle.srt"}) {
@@ -193,6 +202,15 @@ func TestWorkflowRunsAndResumesFailedStage(t *testing.T) {
 	done.Run.Steps["compress"] = compress
 	if err := store.write(ctx, &done); err != nil {
 		t.Fatal(err)
+	}
+	list := httptest.NewRecorder()
+	store.handle(list, httptest.NewRequest("GET", "/api/workflows", nil))
+	var records []workflowRecord
+	if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &records) != nil || len(records) != 1 {
+		t.Fatal(list.Body.String())
+	}
+	if step := records[0].Run.Steps["compress"]; step.StartedAt != 1000 || step.FinishedAt != 4500 {
+		t.Fatalf("legacy run timing in list: %+v", step.jobTimes)
 	}
 	legacy := request("GET", record.ID, "", nil, 200)
 	if step := legacy.Run.Steps["compress"]; step.StartedAt != 1000 || step.FinishedAt != 4500 {
@@ -232,6 +250,73 @@ func TestWorkflowRunsAndResumesFailedStage(t *testing.T) {
 	for _, name := range []string{"clip.mp4", "compress.mp4", "subtitle.srt"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestWorkflowBatchCreatesDraftsFromPreset(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	auth, err := openAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.db.Close()
+	store := workflowStore{db: auth.db, directory: t.TempDir()}
+	if err := store.init(); err != nil {
+		t.Fatal(err)
+	}
+	sources := []string{"first.cut.mp4", "second.mkv"}
+	for _, source := range sources {
+		if err := os.WriteFile(filepath.Join(store.directory, source), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preset := workflowRecord{ID: "preset", Definition: workflowDefinition{
+		Name: "Preset",
+		Nodes: []workflowNode{
+			{ID: "source", Kind: "input", Settings: workflowSettings{Path: "template.mp4"}},
+			{ID: "subtitle", Kind: "subtitle", Settings: workflowSettings{Language: "ja", Mode: "id"}},
+			{ID: "sink", Kind: "sink", Settings: workflowSettings{Folder: "."}},
+		},
+		Edges: []workflowEdge{{"source", "subtitle", "video"}, {"subtitle", "sink", "subtitle"}},
+	}}
+	if err := store.write(ctx, &preset); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	store.register(ctx, mux)
+	post := func(paths []string, expected int) []workflowRecord {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"sources": paths, "preset": preset.ID})
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, httptest.NewRequest("POST", "/api/workflows/batch", bytes.NewReader(body)))
+		if res.Code != expected {
+			t.Fatalf("batch: %d %s", res.Code, res.Body.String())
+		}
+		var records []workflowRecord
+		if expected == 200 && json.Unmarshal(res.Body.Bytes(), &records) != nil {
+			t.Fatal(res.Body.String())
+		}
+		return records
+	}
+	post([]string{sources[0], "missing.mkv"}, 400)
+	post([]string{sources[0], sources[0]}, 400)
+	if records, err := store.list(ctx, false); err != nil || len(records) != 1 {
+		t.Fatalf("invalid batch partially saved: %v, %v", records, err)
+	}
+	records := post(sources, 200)
+	if len(records) != 2 || records[0].ID == records[1].ID {
+		t.Fatalf("unexpected drafts: %v", records)
+	}
+	for i, record := range records {
+		saved, err := store.read(ctx, record.ID)
+		if err != nil || !reflect.DeepEqual(record, saved) || record.Version != 1 || record.Run != nil ||
+			record.Definition.Name != []string{"first.cut", "second"}[i] ||
+			len(record.Definition.Nodes) != 2 || len(record.Definition.Edges) != 1 ||
+			record.Definition.node("source").Settings.Path != sources[i] ||
+			record.Definition.node("subtitle").Settings != preset.Definition.node("subtitle").Settings {
+			t.Fatalf("unexpected batch draft: %+v, %v", record, err)
 		}
 	}
 }

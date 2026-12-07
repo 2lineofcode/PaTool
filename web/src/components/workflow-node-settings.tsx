@@ -1,6 +1,6 @@
 import { ComparisonLoading, VideoLoading } from '@/components/media-loading'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Download04Icon, File01Icon, LayoutTwoColumnIcon, ViewIcon } from '@hugeicons/core-free-icons'
+import { Download04Icon, File01Icon, LayoutTwoColumnIcon, PlayIcon, ViewIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Dialog } from 'radix-ui'
 import { JobLog } from '@/components/job-log-page'
@@ -30,8 +30,8 @@ const jobPhases: Record<string, string> = {
   PRE_PROCESSING: 'Persiapan', POST_PROCESSING: 'Menyimpan',
 }
 
-export function WorkflowNodeStatus({ step, queued = false, idleLabel = 'Siap' }: {
-  step?: WorkflowStep; queued?: boolean; idleLabel?: string
+export function WorkflowNodeStatus({ step, queued = false, idleLabel = 'Siap', waitingLabel = 'Menunggu' }: {
+  step?: WorkflowStep; queued?: boolean; idleLabel?: string; waitingLabel?: string
 }) {
   const jobStatus = step?.jobStatus?.toLowerCase()
   const waiting = !step ? queued : step.status === 'running' && jobStatus === 'queued'
@@ -42,7 +42,7 @@ export function WorkflowNodeStatus({ step, queued = false, idleLabel = 'Siap' }:
   const active = workflowStepActive(step)
   const percent = active ? step?.progress : undefined
   const phase = active ? kiyoProgressLabels[step?.phase ?? ''] ?? jobPhases[step?.jobStatus ?? ''] : undefined
-  const label = cancelled ? 'Dibatalkan' : waiting ? 'Menunggu' : phase ?? (step ? workflowStatus[step.status] : idleLabel)
+  const label = cancelled ? 'Dibatalkan' : waiting ? waitingLabel : phase ?? (step ? workflowStatus[step.status] : idleLabel)
   return <div className="workflow-node-status" data-status={step?.status}>
     <div className="workflow-status-line">
       <span className="workflow-status-mark" aria-hidden="true" />
@@ -127,12 +127,14 @@ export function WorkflowNodeSettings({ node, onChange, disabled }: {
   </div>
 }
 
-export function WorkflowNodeOutput({ kind, source, previousVideo, step, queued }: {
+export function WorkflowNodeOutput({ kind, source, previousVideo, step, queued, onResume, busy }: {
   kind: WorkflowKind
   source?: string
   previousVideo?: string
   step?: WorkflowStep
   queued: boolean
+  onResume?: () => void
+  busy?: boolean
 }) {
   const input = kind === 'input'
   const files = input ? [source] : kind === 'kiyo' || kind === 'compress' ? [step?.video] :
@@ -149,7 +151,11 @@ export function WorkflowNodeOutput({ kind, source, previousVideo, step, queued }
       <WorkflowNodeStatus step={step} queued={queued} />
       {!input && <WorkflowNodeTiming step={step} />}
       {step?.error && <p role="status" className="text-destructive">{step.error}</p>}
-      {stopped && (step.error || (engine && step.jobId)) && <div className="workflow-output-log">
+      {(onResume || (stopped && (step.error || (engine && step.jobId)))) && <div className="workflow-output-log">
+        {onResume && <Button size="sm" disabled={busy} onClick={onResume}>
+          <HugeiconsIcon icon={PlayIcon} aria-hidden="true" />{busy ? 'Memulai…' : 'Lanjutkan dari sini'}
+        </Button>}
+        {stopped && (step.error || (engine && step.jobId)) &&
         <Dialog.Root>
           <Dialog.Trigger asChild><Button variant="outline" size="sm">
             <HugeiconsIcon icon={File01Icon} aria-hidden="true" />Lihat log
@@ -162,7 +168,7 @@ export function WorkflowNodeOutput({ kind, source, previousVideo, step, queued }
               <div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div>
             </Dialog.Content>
           </Dialog.Portal>
-        </Dialog.Root>
+        </Dialog.Root>}
       </div>}
     </div>}
     {!paths.length && <p className="workflow-output-empty">{input ? 'Pilih sumber video di tab Settings.' :

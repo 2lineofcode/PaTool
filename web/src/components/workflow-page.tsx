@@ -21,7 +21,7 @@ import { navigate } from '@/lib/navigation'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { defaultWorkflowSettings, WorkflowNodeOutput, WorkflowNodeSettings, WorkflowNodeStatus, WorkflowNodeTiming } from '@/components/workflow-node-settings'
 import { WorkflowPresetSelect } from '@/components/workflow-preset-select'
-import { newWorkflowURL, workflowKinds, workflowLabels, workflowPresets, workflowRequest, workflowRunNodes, workflowStatus, workflowStepActive } from '@/lib/workflow'
+import { newWorkflowURL, workflowKinds, workflowLabels, workflowPresets, workflowProcessingTime, workflowRequest, workflowRunNodes, workflowStatus, workflowStepActive } from '@/lib/workflow'
 import type { WorkflowDefinition, WorkflowKind, WorkflowNode, WorkflowRecord, WorkflowRun, WorkflowStep } from '@/lib/workflow'
 
 const workflowIcons = { input: FolderOpenIcon, kiyo: Video01Icon, compress: Layers01Icon, subtitle: SubtitleIcon, sink: Download04Icon }
@@ -92,27 +92,60 @@ function runDuration(ms: number) {
 }
 
 function WorkflowDurationBadge({ run }: { run: WorkflowRun }) {
-  if (run.status === 'done' && run.finishedAt != null && run.finishedAt >= run.startedAt) {
-    return <Badge variant="outline" className="workflow-card-duration">Durasi {runDuration(run.finishedAt - run.startedAt)}</Badge>
-  }
-  if (run.status === 'running' && workflowRunNodes(run).some(node => workflowStepActive(run.steps[node.id]))) {
+  const timing = workflowProcessingTime(run)
+  if (!timing) return null
+  const { completedMs, activeStartedAt } = timing
+  if (activeStartedAt != null) {
     return <Badge variant="outline" className="workflow-card-duration">
-      Durasi <ElapsedDuration key={run.startedAt} startedAt={run.startedAt} format={runDuration} />
+      Durasi <ElapsedDuration key={activeStartedAt} startedAt={activeStartedAt} format={ms => runDuration((completedMs ?? 0) + ms)} />
     </Badge>
   }
+  if ((run.status === 'done' || run.status === 'failed') && completedMs != null) {
+    return <Badge variant="outline" className="workflow-card-duration">Durasi {runDuration(completedMs)}</Badge>
+  }
   return null
+}
+
+function WorkflowResultLink({ path, children }: { path: string; children: ReactNode }) {
+  const url = jobFileURL(path, location.href)
+  return <Button asChild variant="outline" size="sm"><a href={url} onClick={event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    event.preventDefault()
+    navigate(url)
+  }}><HugeiconsIcon icon={FolderOpenIcon} aria-hidden="true" />{children}</a></Button>
+}
+
+function WorkflowCardResults({ outputs }: { outputs: string[] }) {
+  const folders = new Set(outputs.map(path => path.slice(0, Math.max(0, path.lastIndexOf('/')))))
+  return <div className="workflow-card-progress workflow-card-results">
+    <strong>{outputs.length ? `${outputs.length} file hasil` : 'Run selesai'}</strong>
+    {outputs.length > 0 && <span title={outputs[0]}>{outputs[0].split('/').at(-1)}{outputs.length > 1 && ` +${outputs.length - 1} lainnya`}</span>}
+    {folders.size === 1 && <WorkflowResultLink path={outputs[0]}>Buka hasil</WorkflowResultLink>}
+    {folders.size > 1 && <Dialog.Root>
+      <Dialog.Trigger asChild><Button variant="outline" size="sm"><HugeiconsIcon icon={FolderOpenIcon} aria-hidden="true" />Buka hasil</Button></Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="file-dialog-overlay" />
+        <Dialog.Content className="file-dialog workflow-run" aria-describedby={undefined}>
+          <Dialog.Title>File hasil</Dialog.Title>
+          <ul className="workflow-run-list">{outputs.map(path => {
+            const parts = path.split('/')
+            const name = parts.pop()
+            return <li key={path} className="workflow-run-row">
+              <div className="workflow-result-path"><strong>{name}</strong><span>{['Downloads', ...parts].join('/')}</span></div>
+              <WorkflowResultLink path={path}>Buka di Files</WorkflowResultLink>
+            </li>
+          })}</ul>
+          <div className="file-dialog-actions"><Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close></div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>}
+  </div>
 }
 
 function WorkflowCardProgress({ run }: { run: WorkflowRun }) {
   const nodes = workflowRunNodes(run)
   const { edges } = run.definition
-  if (run.status === 'done') {
-    const outputs = run.outputs ?? []
-    return <div className="workflow-card-progress workflow-card-results">
-      <strong>{outputs.length ? `${outputs.length} file hasil` : 'Run selesai'}</strong>
-      {outputs.length > 0 && <span title={outputs[0]}>{outputs[0].split('/').at(-1)}{outputs.length > 1 && ` +${outputs.length - 1} lainnya`}</span>}
-    </div>
-  }
+  if (run.status === 'done') return <WorkflowCardResults outputs={run.outputs ?? []} />
   const running = run.status === 'running'
   const current = running ? nodes.find(node => {
     const status = run.steps[node.id]?.status
@@ -121,9 +154,13 @@ function WorkflowCardProgress({ run }: { run: WorkflowRun }) {
     edges.every(edge => edge.target !== node.id || run.steps[edge.source]?.status === 'done')) :
     nodes.find(node => node.id === run.failedNode)
   if (!current) return null
+  const step = run.steps[current.id]
+  const waitingLabel = step?.jobStatus?.toLowerCase() === 'queued'
+    ? `Menunggu giliran di antrean ${workflowLabels[current.kind]}`
+    : 'Menunggu penjadwalan'
   return <div className="workflow-card-progress" aria-label="Tahap pipeline">
     <strong>{workflowLabels[current.kind]}</strong>
-    <WorkflowNodeStatus step={run.steps[current.id]} queued={running} />
+    <WorkflowNodeStatus step={step} queued={running} waitingLabel={waitingLabel} />
   </div>
 }
 
@@ -442,8 +479,8 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
         { nodeId, version: latest.version }))
       if (action === 'save') setShowSavedToast(true)
     } catch (error) {
-      if (action === 'retry') setRetryError((error as Error).message)
-      else if (nodeId) setNodeError({ id: nodeId, message: (error as Error).message })
+      if (nodeId) setNodeError({ id: nodeId, message: (error as Error).message })
+      else if (action === 'retry') setRetryError((error as Error).message)
       else setError((error as Error).message)
     } finally {
       setBusy(false)
@@ -524,7 +561,7 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
               </> : <p>Pipeline belum pernah dijalankan.</p>}
               <div className="file-dialog-actions">
                 <Dialog.Close asChild><Button variant="outline">Tutup</Button></Dialog.Close>
-                {retryable && <Button disabled={busy} onClick={() => void persist('retry')}>{busy ? 'Memulai…' : 'Coba lagi dari tahap gagal'}</Button>}
+                {retryable && <Button disabled={busy} onClick={() => void persist('retry')}>{busy ? 'Memulai…' : run?.target ? 'Coba lagi node' : 'Lanjutkan dari node gagal'}</Button>}
               </div>
             </Dialog.Content>
           </Dialog.Portal>
@@ -625,7 +662,8 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
               </Tabs.Content>
               <Tabs.Content value="output" className="workflow-inspector-panel">
                 <WorkflowNodeOutput kind={selected.data.kind} source={selected.data.settings.path}
-                  previousVideo={previousVideo} step={selectedStep} queued={selectedRunning} />
+                  previousVideo={previousVideo} step={selectedStep} queued={selectedRunning} busy={busy}
+                  onResume={retryable && !run?.target && run?.failedNode === selected.id ? () => void persist('retry', selected.id) : undefined} />
               </Tabs.Content>
             </Tabs.Root>
           </Dialog.Content>

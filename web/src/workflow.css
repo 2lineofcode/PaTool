@@ -43,6 +43,9 @@
 .workflow-card-progress strong { font-weight: 600; }
 .workflow-card-progress .workflow-node-status { border: 0; padding: 0; }
 .workflow-card-results > span { color: var(--muted-foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workflow-card-results > [data-slot="button"] { position: relative; z-index: 1; justify-self: start; margin-top: 4px; }
+.workflow-result-path { min-width: 0; overflow-wrap: anywhere; }
+.workflow-result-path > span { display: block; color: var(--muted-foreground); font-size: 12px; }
 .workflow-list-empty { display: grid; justify-items: center; gap: 8px; padding: 36px 14px; text-align: center; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
 .workflow-list-empty h3 { font-size: 14px; font-weight: 600; }
 .workflow-list-empty p { color: var(--muted-foreground); font-size: 13px; }
@@ -115,7 +118,7 @@
 .workflow-output-state { padding: 0 11px; }
 .workflow-output-state .workflow-node-status { border: none; padding-inline: 0; }
 .workflow-output-state > p { padding-bottom: 9px; }
-.workflow-output-log { padding-bottom: 9px; }
+.workflow-output-log { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 9px; }
 .workflow-log-dialog { width: min(720px, calc(100% - 48px)); }
 .workflow-output-file { display: grid; gap: 8px; padding: 11px; min-width: 0; }
 .workflow-output-actions { display: flex; gap: 6px; flex-wrap: wrap; }

@@ -241,6 +241,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const [name, setName] = useState('')
   const [overwriteVideo, setOverwriteVideo] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [workflowSources, setWorkflowSources] = useState<string[]>([])
   const [actionError, setActionError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const uploadInput = useRef<HTMLInputElement>(null)
@@ -281,6 +282,8 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const chosenPreview = chosen.length === 1 && !chosen[0].directory ? previewMode(chosen[0]) : null
   const previewSource = selected.length === 1 && chosen[0] && fileKind(chosen[0]) === 'video' ? chosen[0] : undefined
   const canProcessVideo = chosen.length === 1 && !chosen[0].directory && isCompressVideo(chosen[0].name)
+  const canCreateBatch = selected.length > 1 && chosen.length === selected.length &&
+    chosen.every(item => !item.directory && isCompressVideo(item.name))
   useEffect(() => {
     const pop = () => {
       const path = currentFolder()
@@ -646,6 +649,11 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     setSelected([item.path])
     setModal(previewMode(item))
   }
+  function createWorkflow(trigger: HTMLElement | null) {
+    dialogTrigger.current = trigger
+    setWorkflowSources(chosen.map(item => item.path))
+    setModal('workflow')
+  }
   function renderItem(item: Item, depth = 0, expand?: ReactNode) {
     known.current.set(item.path, item)
     const active = selected.includes(item.path)
@@ -691,27 +699,24 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {chosenPreview === 'image' && <ContextMenu.Item onSelect={() => openItem(chosen[0])}><HugeiconsIcon icon={Image01Icon} size={16} />Preview gambar</ContextMenu.Item>}
         {chosen.length === 1 && !chosen[0].directory && isRestorePhoto(chosen[0].name) && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('photo', chosen[0].path); url.hash = 'keep'; navigate(url) }}><HugeiconsIcon icon={Image01Icon} size={16} />Restorasi wajah</ContextMenu.Item>}
         {chosenPreview === 'text' && <ContextMenu.Item onSelect={() => openItem(chosen[0])}><HugeiconsIcon icon={FileTextIcon} size={16} />Preview teks</ContextMenu.Item>}
-        {chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name) && <ContextMenu.Sub>
+        {(canCreateBatch || (chosen.length === 1 && !chosen[0].directory && isSubtitleMedia(chosen[0].name))) && <ContextMenu.Sub>
           <ContextMenu.SubTrigger><HugeiconsIcon icon={Layers01Icon} size={16} />Actions<HugeiconsIcon className="file-context-chevron" icon={ArrowRight01Icon} size={14} /></ContextMenu.SubTrigger>
           <ContextMenu.Portal><ContextMenu.SubContent className="file-context" sideOffset={4} collisionPadding={8}>
-            {canProcessVideo && <>
-              <ContextMenu.Item disabled={busy} onSelect={() => {
-                dialogTrigger.current = fileRows(fileArea.current ?? undefined).find(row => row.dataset.fileItem === chosen[0].path) ?? fileArea.current
-                setName(chosen[0].path)
-                setModal('workflow')
-              }}><HugeiconsIcon icon={GitBranchIcon} size={16} />Buat pipeline</ContextMenu.Item>
-              <ContextMenu.Separator />
-            </>}
+            {(canProcessVideo || canCreateBatch) &&
+              <ContextMenu.Item disabled={busy} onSelect={() => createWorkflow(
+                fileRows(fileArea.current ?? undefined).find(row => row.dataset.fileItem === item.path) ?? fileArea.current
+              )}><HugeiconsIcon icon={GitBranchIcon} size={16} />Buat pipeline</ContextMenu.Item>}
+            {canProcessVideo && <ContextMenu.Separator />}
             {previewSource && <>
               <ContextMenu.Item disabled={busy} aria-keyshortcuts="Meta+C" onSelect={() => void repairPreview()}><HugeiconsIcon icon={Video01Icon} size={16} />Buat salinan preview<kbd aria-hidden="true">⌘C</kbd></ContextMenu.Item>
               <ContextMenu.Separator />
             </>}
-            <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('media', chosen[0].path); url.hash = 'subtitle'; navigate(url) }}><HugeiconsIcon icon={SubtitleIcon} size={16} />Run Job Subtitle</ContextMenu.Item>
+            {!canCreateBatch && <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('media', chosen[0].path); url.hash = 'subtitle'; navigate(url) }}><HugeiconsIcon icon={SubtitleIcon} size={16} />Run Job Subtitle</ContextMenu.Item>}
             {canProcessVideo && <>
               <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'kiyo'; navigate(url) }}><HugeiconsIcon icon={Video01Icon} size={16} />Run Job Kiyo / LTX</ContextMenu.Item>
               <ContextMenu.Item onSelect={() => { const url = new URL(location.href); url.searchParams.set('video', chosen[0].path); url.hash = 'compress'; navigate(url) }}><HugeiconsIcon icon={Layers01Icon} size={16} />Run Job Compress</ContextMenu.Item>
             </>}
-            {videoType(chosen[0].name) && <>
+            {!canCreateBatch && videoType(chosen[0].name) && <>
               <ContextMenu.Separator />
               <ContextMenu.Item onSelect={() => setModal('video')}><HugeiconsIcon icon={PlayIcon} size={16} />Play video</ContextMenu.Item>
             </>}
@@ -841,6 +846,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal(infoMode)}>{infoMode === 'media-info' ? 'Video info' : 'Info'} <kbd aria-hidden="true">I</kbd></Button>
         <Button variant="ghost" size="sm" aria-keyshortcuts="R" disabled={selected.length !== 1} onClick={() => showModal('rename')}>Rename <kbd aria-hidden="true">R</kbd></Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={cut}>Potong</Button>
+        {canCreateBatch && <Button variant="ghost" size="sm" disabled={busy} onClick={event => createWorkflow(event.currentTarget)}><HugeiconsIcon icon={GitBranchIcon} size={16} />Buat pipeline</Button>}
         {canCompare && <Button variant="ghost" size="sm" disabled={busy} onClick={event => showModal('compare', event.currentTarget)}><HugeiconsIcon icon={Layers01Icon} size={16} />Bandingkan video</Button>}
         <Button variant="ghost" size="sm" aria-keyshortcuts="D" onClick={download}>Download <kbd aria-hidden="true">D</kbd></Button>
         <Button variant="ghost" size="sm" aria-keyshortcuts="Meta+Backspace Meta+Delete" className="destructive" onClick={event => showModal('delete', event.currentTarget)}>Delete <kbd aria-hidden="true">⌘⌫</kbd></Button>
@@ -905,7 +911,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           confirmTrash.current.focus()
         }}
         onCloseAutoFocus={restoreDialogFocus}>
-        {modal === 'workflow' ? <FileWorkflowForm source={name} /> : modal === 'trash' ? <>
+        {modal === 'workflow' ? <FileWorkflowForm sources={workflowSources} busy={busy} setBusy={setBusy} /> : modal === 'trash' ? <>
           <Dialog.Title>Trash</Dialog.Title>
           <Dialog.Description>Item dihapus permanen 3 hari setelah dipindahkan ke Trash.</Dialog.Description>
           <FileTrash busy={busy} setBusy={setBusy} onRestore={() => setRevision(value => value + 1)} />

@@ -65,6 +65,27 @@ export const workflowStatus = { running: 'Berjalan', done: 'Selesai', failed: 'G
 export function workflowStepActive(step?: WorkflowStep) {
   return (step?.status === 'running' || step?.status === 'submitting') && step.jobStatus?.toLowerCase() !== 'queued'
 }
+
+export function workflowProcessingTime(run: WorkflowRun) {
+  let completedMs: number | undefined
+  let activeStartedAt: number | undefined
+  for (const node of workflowRunNodes(run)) {
+    if (node.kind === 'input' || node.kind === 'sink') continue
+    const step = run.steps[node.id]
+    const startedAt = step?.startedAt
+    if (step?.status === 'done' || step?.status === 'failed') {
+      if (!startedAt || step.finishedAt == null || step.finishedAt < startedAt) {
+        if (step.status === 'done') return
+        continue
+      }
+      completedMs = (completedMs ?? 0) + step.finishedAt - startedAt
+    } else if (run.status === 'running' && startedAt && step?.finishedAt == null && workflowStepActive(step)) {
+      activeStartedAt = startedAt
+    }
+  }
+  return { completedMs, activeStartedAt }
+}
+
 export const workflowLabels: Record<WorkflowKind, string> = {
   input: 'Input Source', kiyo: 'Kiyo / LTX', compress: 'Compress', subtitle: 'Subtitle', sink: 'Sink Output',
 }

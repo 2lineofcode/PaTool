@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -106,6 +107,7 @@ func (s workflowStore) register(ctx context.Context, mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workflows", s.handle)
 	mux.HandleFunc("GET /api/workflows/{id}", s.handle)
 	guard := http.NewCrossOriginProtection()
+	mux.Handle("POST /api/workflows/batch", guard.Handler(http.HandlerFunc(s.createBatch)))
 	for _, pattern := range []string{"POST /api/workflows", "PUT /api/workflows/{id}", "POST /api/workflows/{id}/{action}", "DELETE /api/workflows/{id}"} {
 		mux.Handle(pattern, guard.Handler(http.HandlerFunc(s.handle)))
 	}
@@ -146,6 +148,12 @@ func (s workflowStore) list(ctx context.Context, running bool) ([]workflowRecord
 var errWorkflowChanged = errors.New("Pipeline berubah. Muat ulang sebelum melanjutkan.")
 
 func (s workflowStore) write(ctx context.Context, record *workflowRecord) error {
+	return writeWorkflow(ctx, s.db, record)
+}
+
+func writeWorkflow(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, record *workflowRecord) error {
 	previous := record.Version
 	next := *record
 	next.Version++
@@ -156,10 +164,10 @@ func (s workflowStore) write(ctx context.Context, record *workflowRecord) error 
 	running := record.Run != nil && record.Run.Status == "running"
 	var result sql.Result
 	if previous == 0 {
-		result, err = s.db.ExecContext(ctx, "INSERT INTO workflows (id, version, running, updated_at, data) VALUES (?,?,?,?,?)",
+		result, err = db.ExecContext(ctx, "INSERT INTO workflows (id, version, running, updated_at, data) VALUES (?,?,?,?,?)",
 			record.ID, next.Version, running, time.Now().UnixMilli(), data)
 	} else {
-		result, err = s.db.ExecContext(ctx, "UPDATE workflows SET version=?,running=?,updated_at=?,data=? WHERE id=? AND version=?",
+		result, err = db.ExecContext(ctx, "UPDATE workflows SET version=?,running=?,updated_at=?,data=? WHERE id=? AND version=?",
 			next.Version, running, time.Now().UnixMilli(), data, record.ID, previous)
 	}
 	if err != nil {
@@ -191,6 +199,9 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), r.PathValue("id")
 	if id == "" && r.Method == http.MethodGet {
 		records, err := s.list(ctx, false)
+		for _, record := range records {
+			s.fillArchivedStepTimes(ctx, record.Run)
+		}
 		replyWorkflow(w, records, err)
 		return
 	}
@@ -280,10 +291,28 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 		record.Run = run
 	case "retry":
 		run := record.Run
-		if run == nil || run.Status != "failed" || !reflect.DeepEqual(record.Definition.Nodes, run.Definition.Nodes) ||
+		if run == nil || run.Status != "failed" || (request.NodeID != "" && request.NodeID != run.FailedNode) ||
+			!reflect.DeepEqual(record.Definition.Nodes, run.Definition.Nodes) ||
 			!reflect.DeepEqual(record.Definition.Edges, run.Definition.Edges) {
 			http.Error(w, "Run ini tidak bisa dicoba ulang.", http.StatusConflict)
 			return
+		}
+		for _, edge := range run.Definition.Edges {
+			if run.Target != "" && edge.Target != run.Target {
+				continue
+			}
+			source, target := run.Steps[edge.Source], run.Steps[edge.Target]
+			if source.Status != "done" || target.Status == "done" {
+				continue
+			}
+			file := source.Video
+			if edge.Port == "subtitle" {
+				file = source.Subtitle
+			}
+			if !mutablePath(file) || s.checkInput(file) != nil {
+				http.Error(w, fmt.Sprintf("File masukan %q tidak tersedia. Pulihkan file atau jalankan ulang node sebelumnya.", file), http.StatusConflict)
+				return
+			}
 		}
 		delete(run.Steps, run.FailedNode)
 		run.Status, run.FailedNode, run.FinishedAt = "running", "", 0
@@ -294,6 +323,83 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 	s.fillArchivedStepTimes(ctx, record.Run)
 	err := s.write(ctx, &record)
 	replyWorkflow(w, record, err)
+}
+
+func (s workflowStore) createBatch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var request struct {
+		Sources []string `json:"sources"`
+		Preset  string   `json:"preset"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&request); err != nil ||
+		len(request.Sources) < 2 || len(request.Sources) > 100 || request.Preset == "" {
+		http.Error(w, "Pilih preset dan 2–100 video.", http.StatusBadRequest)
+		return
+	}
+	preset, err := s.read(ctx, request.Preset)
+	if err != nil {
+		replyWorkflow(w, nil, err)
+		return
+	}
+	var nodes []workflowNode
+	var edges []workflowEdge
+	input := -1
+	for _, node := range preset.Definition.Nodes {
+		if node.Kind == "input" {
+			if input != -1 {
+				http.Error(w, "Preset batch membutuhkan satu Input Source.", http.StatusBadRequest)
+				return
+			}
+			input = len(nodes)
+		}
+		if node.Kind != "sink" {
+			nodes = append(nodes, node)
+		}
+	}
+	for _, edge := range preset.Definition.Edges {
+		if preset.Definition.node(edge.Target).Kind != "sink" {
+			edges = append(edges, edge)
+		}
+	}
+	if input < 0 || len(nodes) < 2 {
+		http.Error(w, "Preset membutuhkan Input Source dan node proses.", http.StatusBadRequest)
+		return
+	}
+	records := make([]workflowRecord, 0, len(request.Sources))
+	seen := make(map[string]bool)
+	for _, source := range request.Sources {
+		settings := workflowSettings{Path: source}
+		if settings.validate("input") != nil || seen[source] || s.checkInput(source) != nil {
+			http.Error(w, fmt.Sprintf("Video sumber %q tidak tersedia, tidak valid, atau dipilih dua kali.", source), http.StatusBadRequest)
+			return
+		}
+		seen[source] = true
+		name := []rune(strings.TrimSpace(strings.TrimSuffix(path.Base(source), path.Ext(source))))
+		if len(name) == 0 {
+			name = []rune("Pipeline baru")
+		}
+		copiedNodes := append([]workflowNode(nil), nodes...)
+		copiedNodes[input].Settings = settings
+		definition := workflowDefinition{Name: string(name[:min(60, len(name))]), Nodes: copiedNodes, Edges: edges}
+		if _, err := definition.order(false); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		records = append(records, workflowRecord{ID: rand.Text(), Definition: definition})
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		replyWorkflow(w, nil, err)
+		return
+	}
+	defer tx.Rollback()
+	for i := range records {
+		if err := writeWorkflow(ctx, tx, &records[i]); err != nil {
+			replyWorkflow(w, nil, err)
+			return
+		}
+	}
+	replyWorkflow(w, records, tx.Commit())
 }
 
 func (s workflowStore) fillArchivedStepTimes(ctx context.Context, run *workflowRun) {

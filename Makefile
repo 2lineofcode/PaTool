@@ -81,6 +81,7 @@ test: test-deploy
 	node web/tests/todo.test.ts
 	node web/tests/subtitles.test.ts
 	node web/tests/navigation.test.ts
+	node web/tests/workflow.test.ts
 	node web/tests/downloads.test.ts
 	node web/tests/subtitle-jobs.test.ts
 	node web/tests/kiyo-progress.test.ts
