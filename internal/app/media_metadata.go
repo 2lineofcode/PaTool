@@ -33,6 +33,7 @@ type mediaSubtitle struct {
 	Title    string `json:"title"`
 	Default  bool   `json:"default"`
 	Forced   bool   `json:"forced"`
+	pipeline bool
 }
 type mediaMetadata struct {
 	Size      int64           `json:"size"`
@@ -84,8 +85,9 @@ func decodeMediaMetadata(data []byte) (mediaMetadata, error) {
 			SampleRate  string `json:"sample_rate"`
 			BitRate     string `json:"bit_rate"`
 			Tags        struct {
-				Language string `json:"language"`
-				Title    string `json:"title"`
+				Language    string `json:"language"`
+				Title       string `json:"title"`
+				HandlerName string `json:"handler_name"`
 			} `json:"tags"`
 			Disposition struct {
 				AttachedPic int `json:"attached_pic"`
@@ -116,6 +118,7 @@ func decodeMediaMetadata(data []byte) (mediaMetadata, error) {
 			result.Subtitles = append(result.Subtitles, mediaSubtitle{
 				Codec: stream.Codec, Language: stream.Tags.Language, Title: stream.Tags.Title,
 				Default: stream.Disposition.Default != 0, Forced: stream.Disposition.Forced != 0,
+				pipeline: stream.Tags.Title == pipelineSubtitleTitle || stream.Tags.HandlerName == pipelineSubtitleTitle,
 			})
 		}
 	}
@@ -136,7 +139,7 @@ func (b *probeBuffer) Write(p []byte) (int, error) {
 func probeMediaFile(ctx context.Context, file *os.File) (mediaMetadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,avi,mpegts,mpeg,ogg,mp3,wav,flac,aac,aiff,m4v", "-show_entries", "format=duration,format_name,bit_rate:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,bit_rate,sample_rate,channels:stream_disposition=attached_pic,default,forced:stream_tags=language,title", "-of", "json", "/proc/self/fd/3")
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,avi,mpegts,mpeg,ogg,mp3,wav,flac,aac,aiff,m4v", "-show_entries", "format=duration,format_name,bit_rate:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,pix_fmt,bit_rate,sample_rate,channels:stream_disposition=attached_pic,default,forced:stream_tags=language,title,handler_name", "-of", "json", "/proc/self/fd/3")
 	cmd.ExtraFiles = []*os.File{file}
 	var output probeBuffer
 	cmd.Stdout = &output

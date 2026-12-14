@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Add01Icon, Cancel01Icon, CheckmarkCircle02Icon, Copy01Icon, Delete02Icon, Edit02Icon, FloppyDiskIcon, GitBranchIcon, FolderOpenIcon, HistoryIcon, Layers01Icon, MoreVerticalIcon, PlayIcon, Search01Icon, SubtitleIcon, Video01Icon, Download04Icon } from '@hugeicons/core-free-icons'
@@ -11,22 +11,26 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { WorkflowDetailSkeleton, WorkflowListSkeleton } from '@/components/workflow-loading'
 import { ConfirmDialog } from '@/components/confirm-action'
+import { HideCompletedCheckbox, useHideCompleted } from '@/components/job-queue-heading'
 import { ElapsedDuration } from '@/components/job-timing'
 import { MediaMetadata } from '@/components/media-metadata'
-import { mediaBitrate, mediaDuration, subtitleLanguage } from '@/lib/media-metadata'
+import { bitrateComparison, bitrateComparisonLabel, mediaBitrate, mediaDuration, subtitleLanguage } from '@/lib/media-metadata'
 import { MediaPicker } from '@/components/media-picker'
 import { isCompressVideo } from '@/lib/compression'
 import { jobFileURL } from '@/lib/job-actions'
 import { navigate } from '@/lib/navigation'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { defaultWorkflowSettings, WorkflowNodeOutput, WorkflowNodeSettings, WorkflowNodeStatus, WorkflowNodeTiming } from '@/components/workflow-node-settings'
+import { WorkflowNodeOutput, WorkflowNodeSettings, WorkflowNodeStatus, WorkflowNodeTiming } from '@/components/workflow-node-settings'
 import { WorkflowPresetSelect } from '@/components/workflow-preset-select'
-import { newWorkflowURL, workflowKinds, workflowLabels, workflowPresets, workflowProcessingTime, workflowRequest, workflowRunNodes, workflowStatus, workflowStepActive } from '@/lib/workflow'
+import { defaultWorkflowPreset, defaultWorkflowSettings, newWorkflowURL, workflowKinds, workflowLabels, workflowPresetDefinition, workflowProcessingTime, workflowRequest, workflowRunNodes, workflowStatus, workflowStepActive } from '@/lib/workflow'
 import type { WorkflowDefinition, WorkflowKind, WorkflowNode, WorkflowRecord, WorkflowRun, WorkflowStep } from '@/lib/workflow'
 
-const workflowIcons = { input: FolderOpenIcon, kiyo: Video01Icon, compress: Layers01Icon, subtitle: SubtitleIcon, sink: Download04Icon }
+const workflowIcons = { input: FolderOpenIcon, kiyo: Video01Icon, compress: Layers01Icon, subtitle: SubtitleIcon, mux: SubtitleIcon, sink: Download04Icon }
 const dayTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
-type CanvasNode = Node<{ kind: WorkflowKind; settings: WorkflowNode['settings']; step?: WorkflowStep; queued?: boolean }, 'workflow'>
+type CanvasNode = Node<{
+  kind: WorkflowKind; settings: WorkflowNode['settings']; step?: WorkflowStep; queued?: boolean
+  sourceBitrate?: number; onSourceBitrate?: (path: string, bitrate?: number) => void
+}, 'workflow'>
 const compact = '(max-width: 800px)'
 function onCompactChange(update: () => void) {
   const query = matchMedia(compact)
@@ -55,19 +59,26 @@ function serializeDefinition(definition: WorkflowDefinition) {
 function GraphNode({ data, selected }: NodeProps<CanvasNode>) {
   const { kind, settings, step, queued } = data
   const compression = settings.compression
+  const targetComparison = compression?.mode === 'bitrate' && !compression.targetSizeMB
+    ? bitrateComparison(compression.videoBitrate * 1000, data.sourceBitrate) : undefined
   const subtitleMode = settings.mode === 'id' ? 'JP → EN + ID' : settings.mode === 'en' ? 'English' : 'Bahasa asli'
   const media = kind === 'input' ? settings.path : (kind === 'kiyo' || kind === 'compress') ? step?.video : undefined
   const caption = kind === 'input' ? settings.path?.split('/').at(-1) :
     kind === 'kiyo' ? settings.model === 'kiyo-v4' ? 'Kiyo v4' : 'Kiyo LTX v1' :
-      kind === 'compress' ? compression?.codec.toUpperCase() : kind === 'subtitle' ? subtitleMode : 'Hasil tahap sebelumnya'
+      kind === 'compress' ? compression?.codec.toUpperCase() : kind === 'subtitle' ? subtitleMode :
+        kind === 'mux' ? 'Soft subtitle' : 'Hasil tahap sebelumnya'
   const facts = kind === 'kiyo' ? [['Sensitivitas', { low: 'Rendah', normal: 'Normal', high: 'Tinggi' }[settings.sensitivity ?? ''] ?? '—'],
-    ['Resolusi', settings.max1080 ? 'Maks. 1080p' : 'Resolusi asli']] :
+    ['Resolusi', settings.max1080 ? 'Maks. 1080p' : 'Resolusi asli'],
+    ...((settings.skipCheck ?? true) ? [['Cek awal', 'Dilewati']] : [])] :
     kind === 'compress' && compression ? [['Container', (compression.container ?? 'mp4').toUpperCase()],
       ['Resolusi', compression.resolution === 'original' ? 'Asli' : compression.resolution + 'p'],
-      [compression.mode === 'bitrate' ? 'Bitrate target' : compression.engine === 'cpu' ? 'CRF' : 'CQ',
+      [compression.targetSizeMB ? 'Target ukuran' : compression.mode === 'bitrate' ? 'Bitrate target' : compression.engine === 'cpu' ? 'CRF' : 'CQ',
         compression.targetSizeMB ? compression.targetSizeMB + ' MB' :
           compression.mode === 'bitrate' ? mediaBitrate(compression.videoBitrate * 1000) : String(compression.quality)]] :
       kind === 'subtitle' ? [['Bahasa sumber', settings.language === 'auto' ? 'Otomatis' : subtitleLanguage(settings.language ?? '')], ['Format', 'SRT']] : []
+  if ((kind === 'kiyo' || kind === 'compress') && settings.sampleStart !== undefined) {
+    facts.push(['Sample', `Mulai ${settings.sampleStart} dtk`])
+  }
   return <div className="workflow-node" data-kind={kind} data-selected={selected || undefined}>
     <button type="button" className="workflow-node-card" aria-label={`Atur ${workflowLabels[kind]}`}>
       <span className="app-icon"><HugeiconsIcon icon={workflowIcons[kind]} size={16} aria-hidden="true" /></span>
@@ -75,14 +86,16 @@ function GraphNode({ data, selected }: NodeProps<CanvasNode>) {
       {workflowStepActive(step) && <span className="workflow-node-spinner" aria-hidden="true" />}
     </button>
     {facts.length > 0 && <dl className="workflow-node-facts">{facts.map(([label, value]) =>
-      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
-    {media && <MediaMetadata key={media} path={media} compact />}
+      <div key={label}><dt>{label}</dt><dd data-bitrate-tone={label === 'Bitrate target' ? targetComparison : undefined}
+        title={label === 'Bitrate target' ? bitrateComparisonLabel(targetComparison, data.sourceBitrate) : undefined}>{value}</dd></div>)}</dl>}
+    {media && <MediaMetadata key={media} path={media} compact
+      sourceBitrate={data.sourceBitrate} onSourceBitrate={data.onSourceBitrate} />}
     <WorkflowNodeStatus step={step} queued={queued} />
     {kind !== 'input' && <WorkflowNodeTiming step={step} compact />}
-    {kind !== 'input' && <Handle type="target" id="video" position={Position.Left} className={kind === 'sink' ? 'workflow-video-port' : undefined} aria-label="Masukan video" />}
+    {kind !== 'input' && <Handle type="target" id="video" position={Position.Left} className={kind === 'sink' || kind === 'mux' ? 'workflow-video-port' : undefined} aria-label="Masukan video" />}
     {kind !== 'sink' && <Handle type="source" id="video" position={Position.Right} className={kind === 'subtitle' ? 'workflow-video-port' : undefined} aria-label="Keluaran video" />}
     {kind === 'subtitle' && <Handle type="source" id="subtitle" position={Position.Right} className="workflow-srt-port" aria-label="Keluaran SRT" />}
-    {kind === 'sink' && <Handle type="target" id="subtitle" position={Position.Left} className="workflow-srt-port" aria-label="Masukan SRT" />}
+    {(kind === 'sink' || kind === 'mux') && <Handle type="target" id="subtitle" position={Position.Left} className="workflow-srt-port" aria-label="Masukan SRT" />}
   </div>
 }
 const nodeTypes = { workflow: GraphNode }
@@ -186,7 +199,8 @@ function WorkflowList() {
   const [records, setRecords] = useState<WorkflowRecord[] | null>(null)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [preset, setPreset] = useState('')
+  const [hideCompleted, setHideCompleted] = useHideCompleted('pipeline')
+  const [preset, setPreset] = useState<string>(defaultWorkflowPreset)
   const [revision, setRevision] = useState(0)
   const [action, setAction] = useState<{ type: 'edit' | 'delete'; record: WorkflowRecord } | null>(null)
   const [name, setName] = useState('')
@@ -246,24 +260,26 @@ function WorkflowList() {
     returnFocus.current = document.getElementById(`workflow-menu-${record.id}`)
     setName(record.definition.name); setEditError(''); setAction({ type, record })
   }
-  const presets = workflowPresets(records ?? [])
   const query = search.trim().toLocaleLowerCase()
-  const visible = records?.filter(record => record.definition.name.toLocaleLowerCase().includes(query))
+  const matches = records?.filter(record => record.definition.name.toLocaleLowerCase().includes(query))
+  const visible = hideCompleted ? matches?.filter(record => record.run?.status !== 'done') : matches
+  const completedHidden = !!matches?.length && visible?.length === 0
   return <section aria-labelledby="workflow-list-heading">
     <header className="workflow-list-header">
       <div>
         <h2 id="workflow-list-heading">Daftar pipeline</h2>
-        {!!records?.length && <p role="status">{query ? `${visible?.length} dari ` : ''}{records.length} pipeline</p>}
+        {!!records?.length && <p role="status">{visible?.length !== records.length ? `${visible?.length} dari ` : ''}{records.length} pipeline</p>}
       </div>
       <div className="workflow-list-actions">
+        {!!records?.length && <HideCompletedCheckbox checked={hideCompleted} onChange={setHideCompleted} />}
         {!!records?.length && <div className="workflow-search">
           <HugeiconsIcon icon={Search01Icon} size={16} aria-hidden="true" />
           <Input type="search" aria-label="Cari pipeline" placeholder="Cari pipeline…" value={search} onChange={event => setSearch(event.target.value)} />
         </div>}
         <MediaPicker value="" label="Pilih video sumber" accepts={isCompressVideo}
-          trigger={<Button ref={newWorkflow}><HugeiconsIcon icon={Add01Icon} aria-hidden="true" />Pipeline baru</Button>}
+          trigger={<Button ref={newWorkflow} onClick={() => setPreset(defaultWorkflowPreset)}><HugeiconsIcon icon={Add01Icon} aria-hidden="true" />Pipeline baru</Button>}
           onChoose={source => navigate(newWorkflowURL(source, preset))}>
-          {presets.length > 0 && <WorkflowPresetSelect presets={presets} value={preset} onChange={setPreset} />}
+          <WorkflowPresetSelect value={preset} onChange={setPreset} />
         </MediaPicker>
       </div>
     </header>
@@ -272,8 +288,8 @@ function WorkflowList() {
     {!records && !error && <WorkflowListSkeleton />}
     {visible?.length === 0 && <div className="workflow-list-empty">
       <span className="app-icon"><HugeiconsIcon icon={query ? Search01Icon : GitBranchIcon} size={20} aria-hidden="true" /></span>
-      <h3>{query ? 'Pipeline tidak ditemukan' : 'Belum ada pipeline'}</h3>
-      <p>{query ? 'Coba kata kunci lain.' : 'Buat pipeline untuk menyusun langkah pemrosesan media.'}</p>
+      <h3>{completedHidden ? 'Pipeline selesai disembunyikan' : query ? 'Pipeline tidak ditemukan' : 'Belum ada pipeline'}</h3>
+      <p>{completedHidden ? 'Nonaktifkan filter untuk menampilkannya kembali.' : query ? 'Coba kata kunci lain.' : 'Buat pipeline untuk menyusun langkah pemrosesan media.'}</p>
     </div>}
     {!!visible?.length && <ul className="workflow-list">{visible.map(record => {
       const menu = {
@@ -381,6 +397,10 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
   useEffect(() => { onNameChange(name.trim() || 'Pipeline baru') }, [name, onNameChange])
   const [nodes, setNodes, onNodesChange] = useNodesState(makeNodes(initial.definition))
   const [edges, setEdges, onEdgesChange] = useEdgesState(makeEdges(initial.definition))
+  const [inputBitrates, setInputBitrates] = useState<Record<string, number | undefined>>({})
+  const onSourceBitrate = useCallback((path: string, bitrate?: number) => {
+    setInputBitrates(current => current[path] === bitrate ? current : { ...current, [path]: bitrate })
+  }, [])
   const [selectedId, setSelectedId] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [showSavedToast, setShowSavedToast] = useState(false)
@@ -410,6 +430,16 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
   }
   const changed = serializeDefinition(definition) !== savedDefinition
   const sourcePath = definition.nodes.find(node => node.kind === 'input' && node.settings.path)?.settings.path
+  function originalBitrate(id: string) {
+    const visited = new Set<string>()
+    let node = nodes.find(item => item.id === id)
+    while (node && !visited.has(node.id)) {
+      if (node.data.kind === 'input') return inputBitrates[node.data.settings.path ?? '']
+      visited.add(node.id)
+      const source = edges.find(edge => edge.target === node?.id && edge.targetHandle === 'video')?.source
+      node = nodes.find(item => item.id === source)
+    }
+  }
   const retryable = record.run?.status === 'failed' && !changed &&
     JSON.stringify(record.definition.nodes) === JSON.stringify(record.run.definition.nodes) &&
     JSON.stringify(record.definition.edges) === JSON.stringify(record.run.definition.edges)
@@ -594,7 +624,13 @@ function WorkflowDetail({ initial, onNameChange }: { initial: WorkflowRecord; on
         <ContextMenu.Root>
           <ContextMenu.Trigger asChild disabled={readOnly} onContextMenu={locateContext}>
             <div className="workflow-canvas" ref={canvas}>
-              <ReactFlow nodes={nodes.map(node => ({ ...node, data: { ...node.data, step: run?.steps[node.id], queued: running && (!run?.target || run.target === node.id) && !run?.steps[node.id] } }))}
+              <ReactFlow nodes={nodes.map(node => ({ ...node, data: {
+                ...node.data,
+                step: run?.steps[node.id],
+                queued: running && (!run?.target || run.target === node.id) && !run?.steps[node.id],
+                sourceBitrate: node.data.kind === 'compress' ? originalBitrate(node.id) : undefined,
+                onSourceBitrate: node.data.kind === 'input' ? onSourceBitrate : undefined,
+              } }))}
                 edges={edges} nodeTypes={nodeTypes} nodesDraggable={!readOnly} nodesConnectable={!readOnly}
                 deleteKeyCode={readOnly ? null : ['Backspace', 'Delete']}
                 onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} isValidConnection={validConnection}
@@ -692,18 +728,19 @@ export default function WorkflowPage({ query, onNameChange }: { query: string; o
   if (id) return <LoadWorkflow id={id} onNameChange={onNameChange} />
   const source = params.get('source')
   if (!params.has('new') || !source || !isCompressVideo(source)) return <WorkflowList />
-  const preset = params.get('preset')
-  if (preset) return <LoadWorkflow id={preset} source={source} onNameChange={onNameChange} />
-  return <ReactFlowProvider><WorkflowDetail initial={newWorkflow(source)} onNameChange={onNameChange} /></ReactFlowProvider>
+  const preset = params.get('preset') || defaultWorkflowPreset
+  const definition = workflowPresetDefinition(preset)
+  if (!definition) return <LoadWorkflow key={preset} id={preset} source={source} onNameChange={onNameChange} />
+  return <ReactFlowProvider key={query}><WorkflowDetail initial={newWorkflow(source, definition)} onNameChange={onNameChange} /></ReactFlowProvider>
 }
 
-function newWorkflow(source: string, preset?: WorkflowDefinition): WorkflowRecord {
+function newWorkflow(source: string, preset: WorkflowDefinition): WorkflowRecord {
   const basename = source.split('/').at(-1)!.replace(/\.[^.]+$/, '').trim()
   const name = Array.from(basename).slice(0, 60).join('') || 'Pipeline baru'
-  const nodes: WorkflowNode[] = (preset?.nodes ?? []).filter(node => node.kind !== 'sink').map(node =>
+  const nodes: WorkflowNode[] = (preset.nodes ?? []).filter(node => node.kind !== 'sink').map(node =>
     node.kind === 'input' ? { ...node, settings: { path: source } } : node)
   if (!nodes.some(node => node.kind === 'input')) nodes.unshift({ id: 'input-source', kind: 'input', position: { x: 0, y: 0 }, settings: { path: source } })
   const ids = new Set(nodes.map(node => node.id))
-  const edges = (preset?.edges ?? []).filter(edge => ids.has(edge.source) && ids.has(edge.target))
+  const edges = (preset.edges ?? []).filter(edge => ids.has(edge.source) && ids.has(edge.target))
   return { id: '', version: 0, definition: { name, nodes, edges } }
 }

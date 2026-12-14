@@ -1,6 +1,6 @@
 import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
-import { Activity01Icon, AlertCircleIcon, CheckmarkCircle02Icon, ChromeIcon, Layers01Icon, Mic01Icon, Queue01Icon, ServerStack01Icon, SubtitleIcon, TranslateIcon, UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
+import { Activity01Icon, AlertCircleIcon, ArrowUpRight01Icon, CheckmarkCircle02Icon, ChromeIcon, Layers01Icon, Mic01Icon, Queue01Icon, ServerStack01Icon, SubtitleIcon, TranslateIcon, UserCircleIcon, Video01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Badge } from '@/components/ui/badge'
 import { RecentJobs } from '@/components/recent-jobs'
@@ -13,9 +13,14 @@ type DailyJobs = JobDay & { trend: JobDay[]; downloadsTrend: DownloadsDay[] }
 type Service = { id: string; name: string; online: boolean; version?: string }
 const number = new Intl.NumberFormat('id-ID')
 const time = new Intl.DateTimeFormat('id-ID', { timeStyle: 'short', timeZone: 'Asia/Jakarta' })
-const serviceIcons: Record<string, typeof ServerStack01Icon> = {
-  kiyo: Video01Icon, restore: UserCircleIcon, ffmate: Layers01Icon, browser: ChromeIcon,
-  whisper: Mic01Icon, subtitles: SubtitleIcon, translate: TranslateIcon,
+const serviceProjects: Partial<Record<string, { icon: typeof ServerStack01Icon; github: string }>> = {
+  kiyo: { icon: Video01Icon, github: 'https://github.com/treehog2/kukkiri' },
+  restore: { icon: UserCircleIcon, github: 'https://github.com/sczhou/CodeFormer' },
+  ffmate: { icon: Layers01Icon, github: 'https://github.com/welovemedia/ffmate' },
+  browser: { icon: ChromeIcon, github: 'https://github.com/jlesage/docker-chromium' },
+  whisper: { icon: Mic01Icon, github: 'https://github.com/ahmetoner/whisper-asr-webservice' },
+  subtitles: { icon: SubtitleIcon, github: 'https://github.com/2lineofcode/PaTool/tree/master/deploy/subtitles' },
+  translate: { icon: TranslateIcon, github: 'https://github.com/ggml-org/llama.cpp' },
 }
 
 export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, serviceError }: {
@@ -75,11 +80,25 @@ export function HomeDashboard({ activity, services, checkedAt, downloadsBytes, s
           <h2 id="home-services">Services</h2>
           {!!services?.length && <Badge variant="outline" className={online === services.length ? 'status online' : 'status offline'}>{online}/{services.length} Online</Badge>}
         </header>
-        {services?.length ? <ul>{services.map(service => <li className="home-engine" key={service.id}>
-          <span className="app-icon" aria-hidden="true"><HugeiconsIcon icon={serviceIcons[service.id] ?? ServerStack01Icon} size={17} /></span>
-          <div><strong>{service.name}</strong>{service.version && <span title={service.version}>{/^[a-f0-9]{20,}$/i.test(service.version) ? service.version.slice(0, 12) : service.version}</span>}</div>
-          <Badge variant="outline" className={service.online ? 'status online' : 'status offline'}><i className="service-indicator" aria-hidden="true" />{service.online ? 'Online' : 'Offline'}</Badge>
-        </li>)}</ul> : serviceError || services
+        {services?.length ? <ul>{services.map(service => {
+          const project = serviceProjects[service.id]
+          return <li className="home-engine" key={service.id}>
+            <span className="app-icon" aria-hidden="true"><HugeiconsIcon icon={project?.icon ?? ServerStack01Icon} size={17} /></span>
+            <div>
+              <strong>{project ? <a
+                className="inline-flex items-center gap-1 rounded-sm hover:underline focus-visible:underline"
+                href={project.github}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${service.name} di GitHub (tab baru)`}
+              >
+                {service.name}<HugeiconsIcon icon={ArrowUpRight01Icon} size={12} className="text-muted-foreground" aria-hidden="true" />
+              </a> : service.name}</strong>
+              {service.version && <span title={service.version}>{/^[a-f0-9]{20,}$/i.test(service.version) ? service.version.slice(0, 12) : service.version}</span>}
+            </div>
+            <Badge variant="outline" className={service.online ? 'status online' : 'status offline'}><i className="service-indicator" aria-hidden="true" />{service.online ? 'Online' : 'Offline'}</Badge>
+          </li>
+        })}</ul> : serviceError || services
           ? <p className="home-message" role="status">{serviceError ? 'Status layanan belum tersedia.' : 'Belum ada layanan.'}</p>
           : <LoadingSkeleton label="Memuat layanan…">
             {[1, 2, 3, 4, 5, 6].map(row => <div className="home-engine" key={row}>

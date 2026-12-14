@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +41,206 @@ func TestWorkflowGraph(t *testing.T) {
 	definition.Edges[3] = workflowEdge{"source", "sink", "subtitle"}
 	if _, err := definition.order(false); err == nil {
 		t.Fatal("video source accepted for SRT")
+	}
+}
+
+func TestWorkflowSubmitNodeOptions(t *testing.T) {
+	start := 0.0
+	doCheck := false
+	for _, test := range []struct {
+		node     workflowNode
+		endpoint string
+		fields   map[string]any
+	}{
+		{
+			node: workflowNode{Kind: "kiyo", Settings: workflowSettings{
+				Model: "kiyo-ltx-v1", Sensitivity: "high", Max1080: true,
+				SampleStart: &start, OutputPolicy: "overwrite",
+			}},
+			endpoint: "/api/kiyo",
+			fields: map[string]any{"model": "kiyo-ltx-v1", "max1080": true, "sensitivity": "high",
+				"skipCheck": true, "sampleStart": float64(0), "outputPolicy": "overwrite"},
+		},
+		{
+			node: workflowNode{Kind: "kiyo", Settings: workflowSettings{
+				Model: "kiyo-ltx-v1", Sensitivity: "normal", SkipCheck: &doCheck,
+			}},
+			endpoint: "/api/kiyo",
+			fields:   map[string]any{"skipCheck": false, "outputPolicy": "new"},
+		},
+		{
+			node: workflowNode{Kind: "compress", Settings: workflowSettings{
+				SampleStart: &start, OutputPolicy: "ask", Compression: &compressionOptions{
+					Engine: "cpu", Container: "mkv", Codec: "hevc", Mode: "bitrate", VideoBitrate: 2500,
+					TargetSizeMB: 500, Resolution: "720", FPS: 24, AudioBitrate: 64,
+				},
+			}},
+			endpoint: "/api/compress",
+			fields: map[string]any{"engine": "cpu", "container": "mkv", "codec": "hevc", "mode": "bitrate",
+				"videoBitrate": float64(2500), "targetSizeMB": float64(500), "resolution": "720",
+				"fps": float64(24), "audioBitrate": float64(64), "sampleStart": float64(0), "outputPolicy": "ask"},
+		},
+	} {
+		t.Run(test.node.Kind, func(t *testing.T) {
+			if err := test.node.Settings.validate(test.node.Kind); err != nil {
+				t.Fatal(err)
+			}
+			store := workflowStore{jobs: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Fatal(err)
+				}
+				if r.URL.Path != test.endpoint || payload["path"] != "source.mp4" {
+					t.Fatalf("unexpected request: %s %v", r.URL.Path, payload)
+				}
+				for key, want := range test.fields {
+					if payload[key] != want {
+						t.Errorf("%s = %v, want %v", key, payload[key], want)
+					}
+				}
+				json.NewEncoder(w).Encode(workflowJob{ID: "queued", Status: "queued"})
+			})}
+			if _, _, err := store.submit(context.Background(), test.node, "source.mp4"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestWorkflowMuxSubtitles(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed")
+	}
+	ctx := context.Background()
+	auth, err := openAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.db.Close()
+	store := workflowStore{db: auth.db, directory: t.TempDir()}
+	if err := store.init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&jobHistory{db: auth.db}).init(); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"id.srt", "en.srt"} {
+		if err := os.WriteFile(filepath.Join(store.directory, file), []byte("1\n00:00:00,000 --> 00:00:00,500\nTest\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	video := filepath.Join(store.directory, "encoded.mkv")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:duration=1",
+		"-i", filepath.Join(store.directory, "en.srt"), "-c:v", "libx264", "-threads", "1", "-c:s", "copy",
+		"-metadata:s:s:0", "language=jpn", video)
+	if data, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(data))
+	}
+	definition := workflowDefinition{Name: "Soft subtitle", Nodes: []workflowNode{
+		{ID: "source", Kind: "input", Settings: workflowSettings{Path: "encoded.mkv"}},
+		{ID: "subtitle", Kind: "subtitle", Settings: workflowSettings{Language: "ja", Mode: "id"}},
+		{ID: "mux", Kind: "mux"},
+	}, Edges: []workflowEdge{{"source", "subtitle", "video"}, {"subtitle", "mux", "video"}}}
+	if _, err := definition.order(true); err == nil {
+		t.Fatal("Tanam Subtitle accepted without SRT input")
+	}
+	definition.Edges = append(definition.Edges, workflowEdge{"subtitle", "mux", "subtitle"})
+	record := workflowRecord{ID: "mux-test", Definition: definition, Run: &workflowRun{
+		Status: "running", Definition: definition, Steps: map[string]workflowStep{
+			"source":   {Status: "done", Video: "encoded.mkv"},
+			"subtitle": {Status: "done", Video: "encoded.mkv", Subtitle: "id.srt", EnglishSubtitle: "en.srt"},
+		},
+	}}
+	if err := store.write(ctx, &record); err != nil {
+		t.Fatal(err)
+	}
+	if !record.Run.readyToMux() {
+		t.Fatal("run was not ready to mux")
+	}
+	for range 2 {
+		if err := store.advance(ctx, &record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if record.Run.Status != "done" || !reflect.DeepEqual(record.Run.Outputs, []string{"encoded-sub.mkv"}) {
+		t.Fatalf("unexpected mux result: %+v", record.Run)
+	}
+	assertTracks := func(name string) {
+		t.Helper()
+		output, err := os.Open(filepath.Join(store.directory, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer output.Close()
+		metadata, err := probeMediaFile(ctx, output)
+		if err != nil || len(metadata.Subtitles) != 3 || metadata.Subtitles[0].Language != "jpn" || metadata.Subtitles[0].Default ||
+			metadata.Subtitles[1].Language != "ind" || !metadata.Subtitles[1].Default ||
+			metadata.Subtitles[2].Language != "eng" || metadata.Subtitles[2].Default {
+			t.Fatalf("unexpected subtitle tracks: %+v, %v", metadata.Subtitles, err)
+		}
+	}
+	assertTracks("encoded-sub.mkv")
+	rerun, err := store.singleNodeRun(record, "mux")
+	if err != nil || !rerun.readyToMux() || rerun.Steps["subtitle"].EnglishSubtitle != "en.srt" {
+		t.Fatalf("could not rerun mux alone: %+v, %v", rerun, err)
+	}
+	definition.Nodes = append(definition.Nodes, workflowNode{ID: "compress", Kind: "compress", Settings: workflowSettings{
+		Compression: &compressionOptions{Codec: "hevc", Mode: "quality", Quality: 30, Resolution: "original", AudioBitrate: 128},
+	}})
+	definition.Edges[0] = workflowEdge{"compress", "subtitle", "video"}
+	definition.Edges = append(definition.Edges, workflowEdge{"source", "compress", "video"})
+	for i, expected := range []string{"encoded.mkv", "encoded.mkv", "encoded-sub-2.mkv"} {
+		if i == 2 {
+			overwrite := false
+			definition.Nodes[2].Settings.OverwriteCompress = &overwrite
+		}
+		record.Run = &workflowRun{
+			Status: "running", Definition: definition, Steps: map[string]workflowStep{
+				"source":   {Status: "done", Video: "source.mkv"},
+				"compress": {Status: "done", Video: "encoded.mkv"},
+				"subtitle": {Status: "done", Video: "encoded.mkv", Subtitle: "id.srt", EnglishSubtitle: "en.srt"},
+			},
+		}
+		if err := store.write(ctx, &record); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := store.advance(ctx, &record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if record.Run.Status != "done" || !reflect.DeepEqual(record.Run.Outputs, []string{expected}) {
+			t.Fatalf("unexpected result for mux run %d: %+v", i, record.Run)
+		}
+		assertTracks(expected)
+	}
+	definition.Edges[0] = workflowEdge{"source", "subtitle", "video"}
+	definition.Edges[1] = workflowEdge{"compress", "mux", "video"}
+	record.Run.Definition = definition
+	delete(record.Run.Steps, "mux")
+	delete(record.Run.Steps, "subtitle")
+	record.Definition = definition
+	runSubtitle, err := store.singleNodeRun(record, "subtitle")
+	if err != nil || runSubtitle.Steps["compress"].Status != "done" {
+		t.Fatalf("Run Subtitle discarded the independent Compress result: %v", err)
+	}
+	runSubtitle.Steps["subtitle"] = workflowStep{Status: "done", Video: "encoded.mkv", Subtitle: "id.srt", EnglishSubtitle: "en.srt"}
+	record.Run = runSubtitle
+	if _, err := store.singleNodeRun(record, "mux"); err != nil {
+		t.Fatalf("Run Tanam Subtitle did not reuse both inputs: %v", err)
+	}
+	start := 30.0
+	definition.Nodes[3].Settings.SampleStart = &start
+	record.Run.Status = "running"
+	record.Run.Target = ""
+	if err := store.advance(ctx, &record); err != nil {
+		t.Fatal(err)
+	}
+	if step := record.Run.Steps["mux"]; step.Status != "failed" || !strings.Contains(step.Error, "sample yang sama") {
+		t.Fatalf("mux accepted SRT from a different sample: %+v", step)
 	}
 }
 
@@ -286,9 +488,15 @@ func TestWorkflowBatchCreatesDraftsFromPreset(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	store.register(ctx, mux)
-	post := func(paths []string, expected int) []workflowRecord {
+	post := func(paths []string, expected int, definition *workflowDefinition) []workflowRecord {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"sources": paths, "preset": preset.ID})
+		request := map[string]any{"sources": paths}
+		if definition == nil {
+			request["preset"] = preset.ID
+		} else {
+			request["definition"] = definition
+		}
+		body, _ := json.Marshal(request)
 		res := httptest.NewRecorder()
 		mux.ServeHTTP(res, httptest.NewRequest("POST", "/api/workflows/batch", bytes.NewReader(body)))
 		if res.Code != expected {
@@ -300,12 +508,13 @@ func TestWorkflowBatchCreatesDraftsFromPreset(t *testing.T) {
 		}
 		return records
 	}
-	post([]string{sources[0], "missing.mkv"}, 400)
-	post([]string{sources[0], sources[0]}, 400)
+	post([]string{sources[0], "missing.mkv"}, 400, nil)
+	post([]string{sources[0], sources[0]}, 400, nil)
+	post(sources, 400, &workflowDefinition{Nodes: []workflowNode{{ID: "subtitle", Kind: "subtitle"}}})
 	if records, err := store.list(ctx, false); err != nil || len(records) != 1 {
 		t.Fatalf("invalid batch partially saved: %v, %v", records, err)
 	}
-	records := post(sources, 200)
+	records := post(sources, 200, nil)
 	if len(records) != 2 || records[0].ID == records[1].ID {
 		t.Fatalf("unexpected drafts: %v", records)
 	}
@@ -317,6 +526,17 @@ func TestWorkflowBatchCreatesDraftsFromPreset(t *testing.T) {
 			record.Definition.node("source").Settings.Path != sources[i] ||
 			record.Definition.node("subtitle").Settings != preset.Definition.node("subtitle").Settings {
 			t.Fatalf("unexpected batch draft: %+v, %v", record, err)
+		}
+	}
+	blank := workflowDefinition{Nodes: []workflowNode{{ID: "source", Kind: "input"}}}
+	records = post(sources, 200, &blank)
+	if len(records) != len(sources) {
+		t.Fatalf("unexpected blank drafts: %v", records)
+	}
+	for i, record := range records {
+		if record.Run != nil || len(record.Definition.Nodes) != 1 || len(record.Definition.Edges) != 0 ||
+			record.Definition.node("source").Settings.Path != sources[i] {
+			t.Fatalf("unexpected blank batch draft: %+v", record)
 		}
 	}
 }

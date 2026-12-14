@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict'
-import { workflowProcessingTime } from '../src/lib/workflow.ts'
+import { defaultWorkflowPreset, newWorkflowURL, workflowPresetDefinition, workflowPresets, workflowProcessingTime } from '../src/lib/workflow.ts'
 import type { WorkflowKind, WorkflowRun } from '../src/lib/workflow.ts'
+
+assert.equal(defaultWorkflowPreset, 'complete')
+assert.equal(newWorkflowURL('clip.mp4'), '#pipeline?new=&source=clip.mp4&preset=complete')
+assert.deepEqual(Object.values(workflowPresets).map(({ label }) => label), ['Complete', 'LTX only', 'Compress only', 'Blank'])
+for (const [preset, expected] of Object.entries({
+  complete: ['input', 'kiyo', 'compress', 'subtitle', 'mux'],
+  'ltx-only': ['input', 'kiyo'],
+  'compress-only': ['input', 'compress'],
+  blank: ['input'],
+})) {
+  const definition = workflowPresetDefinition(preset)!
+  assert.deepEqual(definition.nodes.map(node => node.kind), expected)
+  const videoEdges = definition.nodes.slice(1).map((node, index) => ({
+    source: definition.nodes[index].id, target: node.id, port: 'video',
+  }))
+  assert.deepEqual(definition.edges, preset === 'complete'
+    ? [...videoEdges, { source: 'subtitle', target: 'mux', port: 'subtitle' }]
+    : videoEdges)
+}
+assert.equal(workflowPresetDefinition('saved-workflow-id'), undefined)
+assert.equal(workflowPresetDefinition('complete')?.nodes.find(node => node.kind === 'mux')?.settings.overwriteCompress, true)
+assert.equal(workflowPresetDefinition('complete')?.nodes.find(node => node.kind === 'kiyo')?.settings.skipCheck, true)
 
 const run: WorkflowRun = {
   status: 'done', startedAt: 1000, finishedAt: 90000,

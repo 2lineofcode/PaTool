@@ -34,6 +34,9 @@ func (h *jobHistory) init() error {
 			at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS job_events_lookup ON job_events(engine, id, action, at);
+		CREATE TABLE IF NOT EXISTS file_subtitle_muxes (
+			output TEXT PRIMARY KEY, source TEXT NOT NULL, size INTEGER NOT NULL, modified_ns INTEGER NOT NULL
+		);
 		CREATE TABLE IF NOT EXISTS downloads_history (
 			day TEXT PRIMARY KEY NOT NULL, bytes INTEGER NOT NULL, sampled_at INTEGER NOT NULL
 		);`); err != nil {

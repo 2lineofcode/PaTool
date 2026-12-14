@@ -37,6 +37,25 @@ func openSubtitleMuxInput(root *os.Root, name string) (*os.File, error) {
 }
 
 func embedSubtitle(ctx context.Context, root *os.Root, video string, subtitles []string, destination string, overwrite bool) (string, error) {
+	tracks := make([]subtitleMuxTrack, 0, len(subtitles))
+	for _, subtitle := range subtitles {
+		tracks = append(tracks, subtitleMuxTrack{path: subtitle})
+	}
+	return embedSubtitleTracks(ctx, root, video, tracks, destination, subtitleMuxOptions{overwrite: overwrite})
+}
+
+type subtitleMuxTrack struct {
+	path, language string
+	preferred      bool
+}
+
+type subtitleMuxOptions struct {
+	overwrite, replacePipelineTracks bool
+}
+
+const pipelineSubtitleTitle = "PaTool Pipeline"
+
+func embedSubtitleTracks(ctx context.Context, root *os.Root, video string, subtitles []subtitleMuxTrack, destination string, options subtitleMuxOptions) (string, error) {
 	extension := strings.ToLower(path.Ext(video))
 	inputFormat, outputFormat := "matroska", "matroska"
 	if extension == ".mp4" {
@@ -53,7 +72,7 @@ func embedSubtitle(ctx context.Context, root *os.Root, video string, subtitles [
 	}
 	defer parent.Close()
 	var source os.FileInfo
-	if overwrite {
+	if options.overwrite {
 		destination = path.Base(video)
 		if err := unix.Flock(int(input.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 			if err == unix.EWOULDBLOCK {
@@ -76,7 +95,7 @@ func embedSubtitle(ctx context.Context, root *os.Root, video string, subtitles [
 		return "", fmt.Errorf("video tidak valid")
 	}
 	args := []string{"-v", "error", "-nostdin", "-y"}
-	if overwrite {
+	if options.overwrite {
 		args = append(args, "-xerror")
 	}
 	args = append(args, "-protocol_whitelist", "file", "-f", inputFormat)
@@ -86,7 +105,7 @@ func embedSubtitle(ctx context.Context, root *os.Root, video string, subtitles [
 	args = append(args, "-i", "/proc/self/fd/3")
 	files := []*os.File{input}
 	for _, subtitle := range subtitles {
-		captions, err := openSubtitleMuxInput(root, subtitle)
+		captions, err := openSubtitleMuxInput(root, subtitle.path)
 		if err != nil {
 			return "", err
 		}
@@ -95,9 +114,36 @@ func embedSubtitle(ctx context.Context, root *os.Root, video string, subtitles [
 		files = append(files, captions)
 	}
 	args = append(args, "-map", "0", "-c", "copy")
-	for index := range subtitles {
-		track := "s:" + strconv.Itoa(len(metadata.Subtitles)+index)
-		args = append(args, "-map", strconv.Itoa(index+1)+":s:0", "-disposition:"+track, "0")
+	var originalTracks []mediaSubtitle
+	for i, original := range metadata.Subtitles {
+		if options.replacePipelineTracks && original.pipeline {
+			args = append(args, "-map", "-0:s:"+strconv.Itoa(i))
+			continue
+		}
+		originalTracks = append(originalTracks, original)
+	}
+	for index, subtitle := range subtitles {
+		track := "s:" + strconv.Itoa(len(originalTracks)+index)
+		disposition := "0"
+		if subtitle.preferred {
+			disposition = "default"
+			for i, original := range originalTracks {
+				if original.Default {
+					args = append(args, "-disposition:s:"+strconv.Itoa(i), "-default")
+				}
+			}
+		}
+		args = append(args, "-map", strconv.Itoa(index+1)+":s:0", "-disposition:"+track, disposition)
+		if subtitle.language != "" {
+			args = append(args, "-metadata:s:"+track, "language="+subtitle.language)
+		}
+		if options.replacePipelineTracks {
+			tag := "title"
+			if extension == ".mp4" {
+				tag = "handler_name"
+			}
+			args = append(args, "-metadata:s:"+track, tag+"="+pipelineSubtitleTitle)
+		}
 		if extension == ".mp4" {
 			args = append(args, "-c:"+track, "mov_text")
 		}
@@ -120,7 +166,7 @@ func embedSubtitle(ctx context.Context, root *os.Root, video string, subtitles [
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if overwrite {
+	if options.overwrite {
 		if err := output.Chmod(source.Mode().Perm()); err != nil {
 			return "", err
 		}

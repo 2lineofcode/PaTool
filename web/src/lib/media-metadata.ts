@@ -21,6 +21,19 @@ export function mediaBitrate(bits: number) {
   return bits >= 1e6 ? `${(bits / 1e6).toFixed(2)} Mbps` : `${(bits / 1000).toFixed(0)} kbps`
 }
 
+export function bitrateComparison(bits: number, source?: number) {
+  if (!Number.isFinite(bits) || bits <= 0 || source === undefined || !Number.isFinite(source) || source <= 0) return
+  if (bits > source) return 'higher'
+  if (bits === source) return
+  return (source - bits) / source <= 0.1 ? 'near' : 'lower'
+}
+
+export function bitrateComparisonLabel(comparison: ReturnType<typeof bitrateComparison>, source?: number) {
+  if (!comparison || source === undefined) return
+  const relation = { lower: 'Lebih rendah dari sumber', near: 'Mendekati bitrate sumber', higher: 'Lebih tinggi dari sumber' }[comparison]
+  return `${relation} (${mediaBitrate(source)})`
+}
+
 export function mediaResolution(video: MediaMetadata['video']) {
   return video && video.width > 0 && video.height > 0 ? `${video.width} × ${video.height}` : '—'
 }

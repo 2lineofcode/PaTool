@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,42 +60,132 @@ func TestFilesBrowseDownloadAndBoundary(t *testing.T) {
 	}
 }
 
-func TestFilesFolderCompletion(t *testing.T) {
-	root := t.TempDir()
-	folder := filepath.Join(root, "Video")
+func TestFilesFolderProgress(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "Video")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
-	outputs := []string{"movie.mp4", "movie-ltx.mp4", "movie-ltx-compress-gpu-av1.mkv", "movie-ltx-compress-gpu-h265-sub-id.srt"}
-	for _, name := range append(outputs, "other-ltx-compress-gpu-h265.mp4", "other-sub-id.srt") {
-		if err := os.WriteFile(filepath.Join(folder, name), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertComplete := func(query string, want bool) {
+	handler := filesHandler(dir, "list")
+	assertProgress := func(query, want string) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		filesHandler(root, "list")(w, httptest.NewRequest("GET", "/api/files?path=."+query, nil))
+		handler(w, httptest.NewRequest("GET", "/api/files?path=."+query, nil))
 		var entries []fileEntry
 		if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil {
 			t.Fatal(err)
 		}
-		if w.Code != 200 || len(entries) != 1 || entries[0].Name != "Video" || entries[0].Complete != want {
-			t.Fatalf("query %q: want Complete=%t, got %d %v", query, want, w.Code, entries)
+		if w.Code != 200 || len(entries) != 1 || entries[0].Name != "Video" || entries[0].Progress != want {
+			t.Fatalf("query %q: want progress=%q, got %d %v", query, want, w.Code, entries)
 		}
 	}
-	assertComplete("", true)
-	assertComplete("&search=video", true)
-	for _, name := range outputs {
-		path := filepath.Join(folder, name)
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-		assertComplete("", false)
-		if err := os.WriteFile(path, nil, 0600); err != nil {
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	write("movie.mp4", "source")
+	write("movie-sample-ltx.mp4", "sample")
+	assertProgress("", "")
+	write("movie-ltx.mp4", "ltx")
+	assertProgress("", "partial")
+	if err := os.Remove(filepath.Join(folder, "movie-ltx.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	write("movie-compress-gpu-av1.mkv", "compressed")
+	assertProgress("", "partial")
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+	video := "movie-ltx-compress-gpu-av1.mkv"
+	makeVideo := func(name string) {
+		t.Helper()
+		cmd := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=size=64x64:duration=1",
+			"-c:v", "libx264", "-threads", "1", filepath.Join(folder, name))
+		if data, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(err, string(data))
+		}
+	}
+	makeVideo(video)
+	const srt = "1\n00:00:00,000 --> 00:00:00,500\nTest\n"
+	write("movie-ltx-compress-gpu-h265-sub-id.srt", srt)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := embedSubtitle(context.Background(), root, "Video/"+video,
+		[]string{"Video/movie-ltx-compress-gpu-h265-sub-id.srt"}, "", true); err != nil {
+		t.Fatal(err)
+	}
+	assertProgress("", "partial") // A sidecar from another encode cannot complete this video.
+	write("movie-ltx-compress-gpu-av1-sub-id.srt", srt)
+	makeVideo(video)
+	assertProgress("", "partial") // A matching SRT alone is not an embedded track.
+	if _, err := embedSubtitle(context.Background(), root, "Video/"+video,
+		[]string{"Video/movie-ltx-compress-gpu-av1-sub-id.srt"}, "", true); err != nil {
+		t.Fatal(err)
+	}
+	assertProgress("", "complete")
+	assertProgress("&search=video", "complete")
+	makeVideo(video)
+	assertProgress("", "partial") // Replacing the video invalidates cached track information.
+
+	if err := os.Remove(filepath.Join(folder, "movie-ltx-compress-gpu-av1-sub-id.srt")); err != nil {
+		t.Fatal(err)
+	}
+	write("movie-ltx-sub-id.srt", srt)
+	assertProgress("", "partial")
+	if _, err := embedSubtitle(context.Background(), root, "Video/"+video,
+		[]string{"Video/movie-ltx-sub-id.srt"}, "", true); err != nil {
+		t.Fatal(err)
+	}
+	assertProgress("", "complete") // Subtitle and Compress can share the same LTX input.
+	makeVideo(video)
+
+	auth, err := openAuth(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auth.db.Close()
+	history := &jobHistory{db: auth.db}
+	if err := history.init(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, job := range []struct{ engine, status, input, output string }{
+		{"kiyo", "done", "Video/movie.mp4", "Video/restored.mp4"},
+		{"compress", "DONE_SUCCESSFUL", "Video/restored.mp4", "Video/encoded.mkv"},
+		{"subtitle", "done", "Video/restored.mp4", "Video/translation.srt"},
+	} {
+		data := map[string]string{"input": job.input, "output": job.output, "model": "kiyo-ltx-v1"}
+		if err := history.save(job.engine, job.engine, job.status, data, nil, jobTimes{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler = filesHandler(dir, "list", history)
+	makeVideo("encoded.mkv")
+	write("translation.srt", srt)
+	assertProgress("", "partial")
+	output, err := embedSubtitle(ctx, root, "Video/encoded.mkv", []string{"Video/translation.srt"}, "final.mkv", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history.recordSubtitleMux(ctx, root, "Video/encoded.mkv", output)
+	assertProgress("", "complete")
+	if err := history.save("compress", "cancelled-rerun", "DONE_CANCELED",
+		map[string]string{"output": "Video/encoded.mkv"}, nil, jobTimes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := history.save("subtitle", "cancelled-rerun", "cancelled",
+		map[string]string{"target": "Video/translation.srt"}, nil, jobTimes{}); err != nil {
+		t.Fatal(err)
+	}
+	assertProgress("", "complete") // A cancelled overwrite leaves the previous outputs intact.
 }
 
 func TestVideoStreamRangeAndBoundary(t *testing.T) {

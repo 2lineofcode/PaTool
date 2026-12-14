@@ -9,6 +9,8 @@ import { MediaMetadata } from '@/components/media-metadata'
 import { MediaPicker } from '@/components/media-picker'
 import { SubtitleViewer } from '@/components/subtitle-viewer'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { CompressionPresetDialog } from '@/components/compression-preset-dialog'
 import { builtinCompressionPresets, isCompressVideo } from '@/lib/compression'
 import type { CompressionPreset } from '@/lib/compression'
 import { kiyoProgressLabels } from '@/lib/kiyo-progress'
@@ -19,14 +21,8 @@ import { workflowStatus, workflowStepActive } from '@/lib/workflow'
 const VideoPreview = lazy(() => import('@/components/video-preview').then(module => ({ default: module.VideoPreview })))
 const VideoComparison = lazy(() => import('@/components/video-comparison').then(module => ({ default: module.VideoComparison })))
 
-export const defaultWorkflowSettings: Record<WorkflowNode['kind'], WorkflowSettings> = {
-  input: {}, kiyo: { model: 'kiyo-ltx-v1', sensitivity: 'high', max1080: true },
-  compress: { compression: builtinCompressionPresets[1].options },
-  subtitle: { language: 'ja', mode: 'id' }, sink: { folder: '.' },
-}
-
 const jobPhases: Record<string, string> = {
-  uploading: 'Mengunggah', processing: 'Memproses subtitle', RUNNING: 'Mengompres video',
+  uploading: 'Mengunggah', processing: 'Memproses subtitle', muxing: 'Menanam subtitle', RUNNING: 'Mengompres video',
   PRE_PROCESSING: 'Persiapan', POST_PROCESSING: 'Menyimpan',
 }
 
@@ -41,7 +37,7 @@ export function WorkflowNodeStatus({ step, queued = false, idleLabel = 'Siap', w
   )
   const active = workflowStepActive(step)
   const percent = active ? step?.progress : undefined
-  const phase = active ? kiyoProgressLabels[step?.phase ?? ''] ?? jobPhases[step?.jobStatus ?? ''] : undefined
+  const phase = active ? kiyoProgressLabels[step?.phase ?? ''] ?? jobPhases[step?.phase ?? ''] ?? jobPhases[step?.jobStatus ?? ''] : undefined
   const label = cancelled ? 'Dibatalkan' : waiting ? waitingLabel : phase ?? (step ? workflowStatus[step.status] : idleLabel)
   return <div className="workflow-node-status" data-status={step?.status}>
     <div className="workflow-status-line">
@@ -70,6 +66,7 @@ export function WorkflowNodeSettings({ node, onChange, disabled }: {
 }) {
   const [presets, setPresets] = useState<CompressionPreset[]>([])
   const [presetError, setPresetError] = useState(false)
+  const [preferredPresetID, setPreferredPresetID] = useState('')
   const settings = node.settings
   const change = (patch: WorkflowSettings) => onChange({ ...settings, ...patch })
   useEffect(() => {
@@ -83,9 +80,16 @@ export function WorkflowNodeSettings({ node, onChange, disabled }: {
     return () => controller.abort()
   }, [node.kind])
   const available = [...builtinCompressionPresets, ...presets]
-  const selection = available.find(preset => Object.entries(preset.options).every(([key, value]) =>
-    settings.compression?.[key as keyof typeof preset.options] === value) &&
-    (preset.options.container ?? 'mp4') === (settings.compression?.container ?? 'mp4'))?.id ?? ''
+  const compression = settings.compression ?? builtinCompressionPresets[1].options
+  const matches = available.filter(({ options }) =>
+    (options.engine ?? 'gpu') === (compression.engine ?? 'gpu') &&
+    (options.container ?? 'mp4') === (compression.container ?? 'mp4') &&
+    (options.targetSizeMB ?? 0) === (compression.targetSizeMB ?? 0) &&
+    options.codec === compression.codec && options.mode === compression.mode &&
+    options.quality === compression.quality && options.videoBitrate === compression.videoBitrate &&
+    options.resolution === compression.resolution && options.fps === compression.fps &&
+    options.audioBitrate === compression.audioBitrate)
+  const selection = matches.find(preset => preset.id === preferredPresetID)?.id ?? matches[0]?.id ?? ''
   return <div className="workflow-fields">
     {node.kind === 'input' && <>
       <label htmlFor="workflow-input">Video dari Downloads</label>
@@ -100,17 +104,49 @@ export function WorkflowNodeSettings({ node, onChange, disabled }: {
         <option value="low">Rendah</option><option value="normal">Normal</option><option value="high">Tinggi</option>
       </select></label>
       <label className="workflow-check"><input type="checkbox" checked={!!settings.max1080} disabled={disabled} onChange={event => change({ max1080: event.target.checked })} /> Batasi output ke 1080p</label>
+      <label className="workflow-check"><input type="checkbox" checked={settings.skipCheck ?? true} disabled={disabled} onChange={event => change({ skipCheck: event.target.checked })} /> Lewati pemeriksaan awal</label>
     </>}
     {node.kind === 'compress' && <>
       <label>Preset Compress<select value={selection} disabled={disabled} onChange={event => {
         const preset = available.find(item => item.id === event.target.value)
-        if (preset) change({ compression: preset.options })
+        if (preset) {
+          setPreferredPresetID(preset.id)
+          change({ compression: preset.options })
+        }
       }}>
-        {!selection && <option value="" disabled>Preset tersimpan pada node</option>}
-        {available.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+        {!selection && <option value="" disabled>Pengaturan kustom</option>}
+        <optgroup label="Bawaan">{builtinCompressionPresets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>
+        {presets.length > 0 && <optgroup label="Preset saya">{presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</optgroup>}
       </select></label>
       {presetError && <p className="text-muted-foreground" role="status">Preset tersimpan belum bisa dimuat. Preset bawaan tersedia.</p>}
+      <CompressionPresetDialog options={compression} disabled={disabled} customPreset={presets.find(preset => preset.id === selection)}
+        description="Sesuaikan pengaturan node ini, atau simpan sebagai preset."
+        onApply={options => change({ compression: options })}
+        onSave={preset => {
+          setPresets(current => [preset, ...current])
+          setPreferredPresetID(preset.id)
+          change({ compression: preset.options })
+        }}
+        onRemove={id => setPresets(current => current.filter(preset => preset.id !== id))} />
     </>}
+    {(node.kind === 'kiyo' || node.kind === 'compress') && <fieldset className="workflow-execution-fields" disabled={disabled}>
+      <legend>Eksekusi</legend>
+      <label>Durasi proses<select value={settings.sampleStart === undefined ? 'full' : 'sample'}
+        onChange={event => change({ sampleStart: event.target.value === 'sample' ? 0 : undefined })}>
+        <option value="full">Video penuh</option><option value="sample">Sample 1 menit</option>
+      </select></label>
+      {settings.sampleStart !== undefined && <>
+        <label>Sample mulai · detik<Input type="number" min={0} step="any" value={settings.sampleStart}
+          onChange={event => change({ sampleStart: Number(event.target.value) })} /></label>
+        <p className="compress-hint">Node berikutnya akan memakai hasil sample ini.</p>
+      </>}
+      <label>Jika nama output sudah ada<select value={settings.outputPolicy ?? 'new'} onChange={event => {
+        const policy = event.target.value
+        change({ outputPolicy: policy === 'overwrite' || policy === 'ask' ? policy : 'new' })
+      }}>
+        <option value="new">Buat file baru</option><option value="overwrite">Timpa hasil lama</option><option value="ask">Hentikan pipeline</option>
+      </select></label>
+    </fieldset>}
     {node.kind === 'subtitle' && <>
       <label>Bahasa sumber<select value={settings.language} disabled={disabled} onChange={event => {
         const language = event.target.value
@@ -122,6 +158,11 @@ export function WorkflowNodeSettings({ node, onChange, disabled }: {
         <option value="original">Bahasa asli</option><option value="en">English</option>
         <option value="id" disabled={settings.language !== 'ja'}>Indonesia · sumber Jepang</option>
       </select></label>
+    </>}
+    {node.kind === 'mux' && <>
+      <label className="workflow-check"><input type="checkbox" checked={settings.overwriteCompress ?? true}
+        disabled={disabled} onChange={event => change({ overwriteCompress: event.target.checked })} /> Timpa hasil Compress</label>
+      <p className="text-muted-foreground">Trek subtitle dari Pipeline diperbarui, dan trek bawaan tetap disimpan. Video dari node lain disimpan sebagai salinan.</p>
     </>}
     {node.kind === 'sink' && <p className="text-muted-foreground">Node lama. Hasil sudah tersedia di lokasi file dari tahap sebelumnya.</p>}
   </div>
@@ -137,10 +178,10 @@ export function WorkflowNodeOutput({ kind, source, previousVideo, step, queued, 
   busy?: boolean
 }) {
   const input = kind === 'input'
-  const files = input ? [source] : kind === 'kiyo' || kind === 'compress' ? [step?.video] :
+  const files = input ? [source] : kind === 'kiyo' || kind === 'compress' || kind === 'mux' ? [step?.video] :
     [step?.subtitle, step?.englishSubtitle, ...(step?.outputs ?? [])]
   const paths = [...new Set(files.filter((path): path is string => !!path))]
-  const engine = kind === 'input' || kind === 'sink' ? undefined : kind
+  const engine = kind === 'input' || kind === 'sink' || kind === 'mux' ? undefined : kind
   const stopped = step?.status === 'failed' || step?.status === 'blocked'
   return <section className="workflow-output" aria-label={input ? 'Video sumber' : 'Hasil node'}>
     <div className="workflow-output-heading">

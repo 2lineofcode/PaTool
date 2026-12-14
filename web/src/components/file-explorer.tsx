@@ -7,6 +7,7 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
 import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, FolderAddIcon, GitBranchIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
 import { navigate } from '@/lib/navigation'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { isSubtitleMedia } from '@/lib/subtitle-jobs'
 import { isCompressVideo } from '@/lib/compression'
@@ -36,7 +37,7 @@ const fileIcons = {
   other: File01Icon,
 }
 
-type Entry = { name: string; directory: boolean; size: number; modified: string; complete?: boolean }
+type Entry = { name: string; directory: boolean; size: number; modified: string; progress?: 'partial' | 'complete' }
 type Item = Entry & { path: string }
 type ActionResult = { completed: string[]; failed: Record<string, string> }
 type FileAction = 'rename' | 'delete' | 'mkdir' | 'move' | 'remux' | 'embed-subtitle' | 'wrap-video'
@@ -77,6 +78,23 @@ function ImagePreview({ item }: { item: Item }) {
     <Button variant="outline" asChild><a href={`/api/files/download?${path}`}>Download gambar</a></Button>
   </div>
   return <img className="file-image-preview" src={`/api/files/stream?${path}`} alt={item.name} onError={() => setFailed(true)} />
+}
+function FileDetails({ item }: { item: Item }) {
+  const kind = fileKind(item)
+  const extension = /\.([^.]+)$/.exec(item.name)?.[1].toUpperCase()
+  return <>
+    <header className="file-details-heading">
+      <span className="file-details-icon" aria-hidden="true">
+        <HugeiconsIcon icon={fileIcons[kind]} className="file-type-icon" data-kind={kind} size={17} />
+      </span>
+      <div className="min-w-0">
+        <h2>{item.name}</h2>
+        {item.directory ? <p>Folder</p>
+          : <Badge variant="secondary" className="mt-1.5">{[extension, size(item.size)].filter(Boolean).join(' · ')}</Badge>}
+      </div>
+    </header>
+    {(kind === 'video' || kind === 'audio') && <MediaMetadata path={item.path} fileDetails />}
+  </>
 }
 function previewMode(item: Item) {
   if (fileKind(item) === 'image') return 'image'
@@ -239,7 +257,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const modal = comparisonFiles ? 'compare' : fileModal
   const isFilePreview = modal === 'video' || modal === 'image' || modal === 'subtitle' || modal === 'text'
   const [name, setName] = useState('')
-  const [overwriteVideo, setOverwriteVideo] = useState(false)
+  const [overwriteVideo, setOverwriteVideo] = useState(true)
   const [busy, setBusy] = useState(false)
   const [workflowSources, setWorkflowSources] = useState<string[]>([])
   const [actionError, setActionError] = useState('')
@@ -274,6 +292,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const listed = useRef({ folder, search, revision })
   const listingRevision = revision + uploadRevision
   const chosen = selected.map(path => known.current.get(path)).filter((item): item is Item => !!item)
+  const detailsItem = columns && selected.length === 1 ? chosen[0] : undefined
   const canCompare = selected.length === 2 && chosen.length === 2 && chosen.every(item => !item.directory && videoType(item.name))
   const muxVideos = chosen.filter(item => !item.directory && /\.(mp4|mkv)$/i.test(item.name))
   const muxSubtitles = chosen.filter(item => !item.directory && /\.srt$/i.test(item.name))
@@ -449,7 +468,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       if (selected.length > 100) { setActionError('Pilih maksimal 99 file SRT untuk satu video.'); return }
       setActionError('')
       setStatusMessage('')
-      setOverwriteVideo(false)
+      setOverwriteVideo(true)
       setName(muxVideos[0].name.replace(/\.(mp4|mkv)$/i, '-sub.$1'))
       setModal(value)
       return
@@ -687,7 +706,11 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
             {expand}
             <HugeiconsIcon icon={fileIcons[kind]} className="file-type-icon" data-kind={kind} size={view === 'grid' ? 36 : columns ? 16 : 20} aria-hidden="true" />
             <span className="file-label" title={item.name}>{item.name}{search.trim() && <small className="file-result-path">{item.path}</small>}</span>
-            {item.complete && <span className="file-complete" title="Complete" role="img" aria-label="Complete"><HugeiconsIcon icon={CheckmarkCircle02Icon} size={14} aria-hidden="true" /></span>}
+            {item.progress && <span className="file-progress" data-progress={item.progress} role="img"
+              title={item.progress === 'complete' ? 'Pipeline lengkap · subtitle tertanam' : 'Sudah diproses sebagian'}
+              aria-label={item.progress === 'complete' ? 'Pipeline lengkap' : 'Sudah diproses sebagian'}>
+              <HugeiconsIcon icon={CheckmarkCircle02Icon} size={14} aria-hidden="true" />
+            </span>}
             {columnFolder && <HugeiconsIcon icon={ArrowRight01Icon} className="file-column-chevron" size={14} />}
           </div>
           <span className="file-meta file-size">{item.directory ? 'Folder' : size(item.size)}</span>
@@ -843,7 +866,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       {selected.length > 0 && <>
         {selected.length === 1 && (chosen[0]?.directory || chosenPreview) &&
           <Button className="file-open-touch" variant="outline" size="sm" onClick={event => openItem(chosen[0], event.currentTarget)}>{chosen[0].directory ? 'Buka folder' : 'Preview'}</Button>}
-        <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal(infoMode)}>{infoMode === 'media-info' ? 'Video info' : 'Info'} <kbd aria-hidden="true">I</kbd></Button>
+        {!detailsItem && <Button variant="ghost" size="sm" aria-keyshortcuts="I" onClick={() => showModal(infoMode)}>{infoMode === 'media-info' ? 'Video info' : 'Info'} <kbd aria-hidden="true">I</kbd></Button>}
         <Button variant="ghost" size="sm" aria-keyshortcuts="R" disabled={selected.length !== 1} onClick={() => showModal('rename')}>Rename <kbd aria-hidden="true">R</kbd></Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={cut}>Potong</Button>
         {canCreateBatch && <Button variant="ghost" size="sm" disabled={busy} onClick={event => createWorkflow(event.currentTarget)}><HugeiconsIcon icon={GitBranchIcon} size={16} />Buat pipeline</Button>}
@@ -866,22 +889,28 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           endMarquee(false)
         }}
         onLostPointerCapture={event => { if (marquee.current?.pointer === event.pointerId) endMarquee(true) }}>
-    {columns ? <div ref={container} className="file-items view-columns">
-      {['Downloads', ...parts].map((label, index) => {
-        const path = parts.slice(0, index).join('/')
-        const current = path === folder
-        const currentEntries = listed.current.folder === folder && !listed.current.search.trim() ? entries : null
-        return <FileColumn key={path} path={path} entries={current ? currentEntries : undefined} revision={listingRevision}>{(items, columnError) => {
-          const visible = items?.filter(item => matchesFile(item, '', filter))
-          return <>
-            <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
-            <div className="file-column-items" role={visible ? 'listbox' : undefined} aria-label={visible ? folderLabel(path) : undefined} aria-multiselectable={visible ? true : undefined} onKeyDown={shortcuts}>
-              {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <FileLoading label="Memuat folder…" count={5} compact /> : visible.map(item => renderItem(item))}
-            </div>
-            {visible && !visible.length && (current ? !error && emptyState(!!items?.length) : !columnError && <p className="file-column-message">{items?.length ? 'Tidak ada item yang cocok.' : 'Folder kosong.'}</p>)}
-          </>
-        }}</FileColumn>
-      })}
+    {columns ? <div className="file-columns-layout">
+      <div ref={container} className="file-items view-columns">
+        {['Downloads', ...parts].map((label, index) => {
+          const path = parts.slice(0, index).join('/')
+          const current = path === folder
+          const currentEntries = listed.current.folder === folder && !listed.current.search.trim() ? entries : null
+          return <FileColumn key={path} path={path} entries={current ? currentEntries : undefined} revision={listingRevision}>{(items, columnError) => {
+            const visible = items?.filter(item => matchesFile(item, '', filter))
+            return <>
+              <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
+              <div className="file-column-items" role={visible ? 'listbox' : undefined} aria-label={visible ? folderLabel(path) : undefined} aria-multiselectable={visible ? true : undefined} onKeyDown={shortcuts}>
+                {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <FileLoading label="Memuat folder…" count={5} compact /> : visible.map(item => renderItem(item))}
+              </div>
+              {visible && !visible.length && (current ? !error && emptyState(!!items?.length) : !columnError && <p className="file-column-message">{items?.length ? 'Tidak ada item yang cocok.' : 'Folder kosong.'}</p>)}
+            </>
+          }}</FileColumn>
+        })}
+      </div>
+      <aside className="file-details" aria-label="Info file">
+        {detailsItem ? <FileDetails key={`${detailsItem.path}:${detailsItem.modified}`} item={detailsItem} />
+          : <p className="file-details-empty">Pilih satu item untuk melihat detail.</p>}
+      </aside>
     </div> : error ? null : entries === null ? <FileLoading label={search.trim() ? 'Mencari di subfolder…' : 'Memuat file…'} grid={view === 'grid'} /> : !filtered.length ? emptyState(!!search.trim() || entries.length > 0) : <>
       {view !== 'grid' && <div className="file-list-heading"><span>Nama</span><span>Ukuran</span><span>Diubah</span></div>}
       <div ref={container} className={`file-items view-${view === 'columns' ? 'list' : view}`} role="listbox" aria-label="Daftar file" aria-multiselectable="true" onKeyDown={shortcuts}>

@@ -1,6 +1,7 @@
 import type { CompressionOptions } from '@/lib/compression'
+import { builtinCompressionPresets } from './compression.ts'
 
-export const workflowKinds = ['input', 'kiyo', 'compress', 'subtitle'] as const
+export const workflowKinds = ['input', 'kiyo', 'compress', 'subtitle', 'mux'] as const
 export type WorkflowKind = typeof workflowKinds[number] | 'sink'
 export type WorkflowPort = 'video' | 'subtitle'
 export type WorkflowSettings = {
@@ -8,9 +9,13 @@ export type WorkflowSettings = {
   model?: string
   sensitivity?: string
   max1080?: boolean
+  skipCheck?: boolean
+  sampleStart?: number
+  outputPolicy?: 'new' | 'overwrite' | 'ask'
   compression?: CompressionOptions
   language?: string
   mode?: string
+  overwriteCompress?: boolean
   folder?: string
   name?: string
 }
@@ -48,13 +53,42 @@ export type WorkflowRun = {
 }
 export type WorkflowRecord = { id: string; version: number; definition: WorkflowDefinition; run?: WorkflowRun }
 
-export function workflowPresets(records: WorkflowRecord[]) {
-  return records.filter(({ definition: { nodes } }) => nodes?.some(node => node.kind === 'input') &&
-    nodes.some(node => node.kind === 'kiyo' || node.kind === 'compress' || node.kind === 'subtitle'))
+export const defaultWorkflowSettings: Record<WorkflowKind, WorkflowSettings> = {
+  input: {}, kiyo: { model: 'kiyo-ltx-v1', sensitivity: 'high', max1080: true, skipCheck: true },
+  compress: { compression: builtinCompressionPresets[1].options },
+  subtitle: { language: 'ja', mode: 'id' }, mux: { overwriteCompress: true }, sink: { folder: '.' },
 }
 
-export function newWorkflowURL(source: string, preset: string) {
-  return `#pipeline?${new URLSearchParams({ new: '', source, ...(preset ? { preset } : {}) })}`
+export const defaultWorkflowPreset = 'complete'
+export const workflowPresets = {
+  complete: { label: 'Complete', steps: ['kiyo', 'compress', 'subtitle', 'mux'] },
+  'ltx-only': { label: 'LTX only', steps: ['kiyo'] },
+  'compress-only': { label: 'Compress only', steps: ['compress'] },
+  blank: { label: 'Blank', steps: [] },
+} as const
+
+export function workflowPresetDefinition(preset: string): WorkflowDefinition | undefined {
+  if (!Object.hasOwn(workflowPresets, preset)) return
+  const { label, steps } = workflowPresets[preset as keyof typeof workflowPresets]
+  const nodes: WorkflowNode[] = [
+    { id: 'input-source', kind: 'input', position: { x: 0, y: 0 }, settings: {} },
+    ...steps.map((kind, index) => ({
+      id: kind, kind, position: { x: (index + 1) * 220, y: 0 },
+      settings: kind === 'compress' ? { compression: {
+        engine: 'gpu', container: 'mkv' as const, codec: 'av1', mode: 'bitrate',
+        quality: 32, videoBitrate: 1800, resolution: 'original', fps: 0, audioBitrate: 64,
+      } } : defaultWorkflowSettings[kind],
+    })),
+  ]
+  const edges = nodes.slice(1).map((node, index): WorkflowEdge => ({
+    source: nodes[index].id, target: node.id, port: 'video',
+  }))
+  if (preset === 'complete') edges.push({ source: 'subtitle', target: 'mux', port: 'subtitle' })
+  return { name: label, nodes, edges }
+}
+
+export function newWorkflowURL(source: string, preset: string = defaultWorkflowPreset) {
+  return `#pipeline?${new URLSearchParams({ new: '', source, preset })}`
 }
 
 export function workflowRunNodes(run: WorkflowRun) {
@@ -87,7 +121,7 @@ export function workflowProcessingTime(run: WorkflowRun) {
 }
 
 export const workflowLabels: Record<WorkflowKind, string> = {
-  input: 'Input Source', kiyo: 'Kiyo / LTX', compress: 'Compress', subtitle: 'Subtitle', sink: 'Sink Output',
+  input: 'Input Source', kiyo: 'Kiyo / LTX', compress: 'Compress', subtitle: 'Subtitle', mux: 'Tanam Subtitle', sink: 'Sink Output',
 }
 
 export async function workflowRequest<T>(path = '', method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {

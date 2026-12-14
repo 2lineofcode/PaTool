@@ -328,23 +328,28 @@ func (s workflowStore) handle(w http.ResponseWriter, r *http.Request) {
 func (s workflowStore) createBatch(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var request struct {
-		Sources []string `json:"sources"`
-		Preset  string   `json:"preset"`
+		Sources    []string            `json:"sources"`
+		Preset     string              `json:"preset"`
+		Definition *workflowDefinition `json:"definition"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&request); err != nil ||
-		len(request.Sources) < 2 || len(request.Sources) > 100 || request.Preset == "" {
+		len(request.Sources) < 2 || len(request.Sources) > 100 || (request.Preset == "") == (request.Definition == nil) {
 		http.Error(w, "Pilih preset dan 2–100 video.", http.StatusBadRequest)
 		return
 	}
-	preset, err := s.read(ctx, request.Preset)
-	if err != nil {
-		replyWorkflow(w, nil, err)
-		return
+	definition := request.Definition
+	if definition == nil {
+		preset, err := s.read(ctx, request.Preset)
+		if err != nil {
+			replyWorkflow(w, nil, err)
+			return
+		}
+		definition = &preset.Definition
 	}
 	var nodes []workflowNode
-	var edges []workflowEdge
+	edges := []workflowEdge{}
 	input := -1
-	for _, node := range preset.Definition.Nodes {
+	for _, node := range definition.Nodes {
 		if node.Kind == "input" {
 			if input != -1 {
 				http.Error(w, "Preset batch membutuhkan satu Input Source.", http.StatusBadRequest)
@@ -356,13 +361,21 @@ func (s workflowStore) createBatch(w http.ResponseWriter, r *http.Request) {
 			nodes = append(nodes, node)
 		}
 	}
-	for _, edge := range preset.Definition.Edges {
-		if preset.Definition.node(edge.Target).Kind != "sink" {
+	for _, edge := range definition.Edges {
+		if definition.node(edge.Target).Kind != "sink" {
 			edges = append(edges, edge)
 		}
 	}
-	if input < 0 || len(nodes) < 2 {
-		http.Error(w, "Preset membutuhkan Input Source dan node proses.", http.StatusBadRequest)
+	if input < 0 {
+		http.Error(w, "Preset membutuhkan satu Input Source.", http.StatusBadRequest)
+		return
+	}
+	if request.Preset != "" && len(nodes) < 2 {
+		http.Error(w, "Preset tersimpan membutuhkan node proses.", http.StatusBadRequest)
+		return
+	}
+	if _, err := (workflowDefinition{Nodes: nodes, Edges: edges}).order(false); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	records := make([]workflowRecord, 0, len(request.Sources))
@@ -381,10 +394,6 @@ func (s workflowStore) createBatch(w http.ResponseWriter, r *http.Request) {
 		copiedNodes := append([]workflowNode(nil), nodes...)
 		copiedNodes[input].Settings = settings
 		definition := workflowDefinition{Name: string(name[:min(60, len(name))]), Nodes: copiedNodes, Edges: edges}
-		if _, err := definition.order(false); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 		records = append(records, workflowRecord{ID: rand.Text(), Definition: definition})
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -428,7 +437,7 @@ func (s workflowStore) singleNodeRun(record workflowRecord, target string) (*wor
 	definition := record.Definition
 	targetNode := definition.node(target)
 	if targetNode.ID == "" || targetNode.Kind == "input" || targetNode.Kind == "sink" {
-		return nil, fmt.Errorf("Pilih node Kiyo / LTX, Compress, atau Subtitle.")
+		return nil, fmt.Errorf("Pilih node yang memproses video atau subtitle.")
 	}
 	if err := targetNode.Settings.validate(targetNode.Kind); err != nil {
 		return nil, err
@@ -437,39 +446,87 @@ func (s workflowStore) singleNodeRun(record workflowRecord, target string) (*wor
 	if input == "" {
 		return nil, fmt.Errorf("Sambungkan node ini ke sumber video.")
 	}
+	subtitleInput := definition.source(target, "subtitle")
+	if targetNode.Kind == "mux" && subtitleInput == "" {
+		return nil, fmt.Errorf("Sambungkan node ini ke keluaran SRT dari Subtitle.")
+	}
 	steps := map[string]workflowStep{}
 	previous := record.Run
-	for id := input; id != ""; id = definition.videoSource(id) {
+	var collect func(string, bool) error
+	collect = func(id string, direct bool) error {
+		if id == "" {
+			return nil
+		}
 		node := definition.node(id)
 		if node.Kind == "input" {
 			if err := node.Settings.validate(node.Kind); err != nil {
-				return nil, err
+				return err
 			}
-			if id != input && previous.Definition.node(id).Settings.Path != node.Settings.Path {
-				return nil, fmt.Errorf("Input Source berubah. Jalankan node sebelumnya dulu.")
-			}
-			steps[id] = workflowStep{Status: "done", Video: node.Settings.Path}
-			if id != input {
-				step := steps[id]
+			step := workflowStep{Status: "done", Video: node.Settings.Path}
+			if !direct {
+				if previous == nil || previous.Definition.node(id).Settings.Path != node.Settings.Path {
+					return fmt.Errorf("Input Source berubah. Jalankan node sebelumnya dulu.")
+				}
 				step.jobTimes = previous.Steps[id].jobTimes
-				steps[id] = step
 			}
-			break
+			steps[id] = step
+			return nil
 		}
+		if steps[id].Status == "done" {
+			return nil
+		}
+		video, subtitle := definition.videoSource(id), definition.source(id, "subtitle")
 		if previous != nil {
 			old := previous.Definition.node(id)
 			step := previous.Steps[id]
 			if step.Status == "done" && mutablePath(step.Video) && old.Kind == node.Kind &&
-				reflect.DeepEqual(old.Settings, node.Settings) && previous.Definition.videoSource(id) == definition.videoSource(id) {
+				reflect.DeepEqual(old.Settings, node.Settings) && previous.Definition.videoSource(id) == video &&
+				previous.Definition.source(id, "subtitle") == subtitle {
+				if err := collect(video, false); err != nil {
+					return err
+				}
+				if err := collect(subtitle, false); err != nil {
+					return err
+				}
 				steps[id] = step
-				continue
+				return nil
 			}
 		}
-		return nil, fmt.Errorf("Jalankan node sebelumnya dulu agar hasil masukannya tersedia dan sesuai pengaturan.")
+		return fmt.Errorf("Jalankan node sebelumnya dulu agar hasil masukannya tersedia dan sesuai pengaturan.")
+	}
+	if err := collect(input, true); err != nil {
+		return nil, err
+	}
+	if err := collect(subtitleInput, true); err != nil {
+		return nil, err
+	}
+	if previous != nil {
+		order, err := definition.order(false)
+		if err != nil {
+			return nil, err
+		}
+		invalidated := map[string]bool{target: true}
+		for _, node := range order {
+			id := node.ID
+			if invalidated[id] || invalidated[definition.videoSource(id)] || invalidated[definition.source(id, "subtitle")] {
+				invalidated[id] = true
+				continue
+			}
+			if node.Kind != "input" && node.Kind != "sink" && previous.Steps[id].Status == "done" {
+				// Keep reusable results from other branches so a later mux can use both inputs.
+				_ = collect(id, false)
+			}
+		}
 	}
 	started := time.Now().UnixMilli()
 	if err := s.checkInput(steps[input].Video); err != nil {
 		return nil, err
+	}
+	if targetNode.Kind == "mux" {
+		srt := steps[subtitleInput].Subtitle
+		if !mutablePath(srt) || s.checkInput(srt) != nil {
+			return nil, fmt.Errorf("Hasil SRT belum tersedia. Jalankan node Subtitle dulu.")
+		}
 	}
 	if definition.node(input).Kind == "input" {
 		step := steps[input]
@@ -482,7 +539,19 @@ func (s workflowStore) singleNodeRun(record workflowRecord, target string) (*wor
 func (s workflowStore) runLoop(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	muxDone := make(chan struct{}, 1)
+	var muxing string
+	advance := func(record *workflowRecord) {
+		if err := s.advance(ctx, record); err != nil && ctx.Err() == nil && !errors.Is(err, errWorkflowChanged) {
+			log.Printf("workflow %s: %v", record.ID, err)
+		}
+	}
 	for ctx.Err() == nil {
+		select {
+		case <-muxDone:
+			muxing = ""
+		default:
+		}
 		records, err := s.list(ctx, true)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("workflows: %v", err)
@@ -491,9 +560,20 @@ func (s workflowStore) runLoop(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if err := s.advance(ctx, &record); err != nil && ctx.Err() == nil && !errors.Is(err, errWorkflowChanged) {
-				log.Printf("workflow %s: %v", record.ID, err)
+			if record.ID == muxing {
+				continue
 			}
+			if record.Run.readyToMux() {
+				if muxing == "" {
+					muxing = record.ID
+					go func(record workflowRecord) {
+						defer func() { muxDone <- struct{}{} }()
+						advance(&record)
+					}(record)
+				}
+				continue
+			}
+			advance(&record)
 		}
 		select {
 		case <-ctx.Done():
@@ -512,13 +592,9 @@ func (r *workflowRun) fail(id, status, message string) {
 
 func (s workflowStore) advance(ctx context.Context, record *workflowRecord) error {
 	run := record.Run
-	order := []workflowNode{run.Definition.node(run.Target)}
-	if run.Target == "" {
-		var err error
-		order, err = run.Definition.order(true)
-		if err != nil {
-			return err
-		}
+	order, err := run.order()
+	if err != nil {
+		return err
 	}
 	for _, node := range order {
 		step := run.Steps[node.ID]
@@ -526,7 +602,11 @@ func (s workflowStore) advance(ctx context.Context, record *workflowRecord) erro
 			continue
 		}
 		if step.Status == "submitting" {
-			run.fail(node.ID, "blocked", "Status pengiriman job tidak diketahui. Cek antrean sebelum memulai run baru.")
+			message := "Status pengiriman job tidak diketahui. Cek antrean sebelum memulai run baru."
+			if node.Kind == "mux" {
+				message = "Tanam subtitle terputus. Periksa file hasil sebelum menjalankan ulang node."
+			}
+			run.fail(node.ID, "blocked", message)
 			return s.write(ctx, record)
 		}
 		var video, subtitle string
@@ -601,6 +681,35 @@ func (s workflowStore) advance(ctx context.Context, record *workflowRecord) erro
 			started := time.Now().UnixMilli()
 			step.Status, step.Outputs = "done", workflowPaths(video, subtitle)
 			step.jobTimes = jobTimes{StartedAt: started, FinishedAt: time.Now().UnixMilli()}
+		case node.Kind == "mux":
+			source := run.Definition.source(node.ID, "subtitle")
+			videoInput := run.Definition.videoSource(node.ID)
+			if run.Definition.sampleSource(videoInput) != run.Definition.sampleSource(run.Definition.videoSource(source)) {
+				run.fail(node.ID, "failed", "Video dan SRT harus berasal dari sample yang sama.")
+				return s.write(ctx, record)
+			}
+			step = workflowStep{Status: "submitting", Phase: "muxing", jobTimes: jobTimes{StartedAt: time.Now().UnixMilli()}}
+			run.Steps[node.ID] = step
+			if err := s.write(ctx, record); err != nil {
+				return err
+			}
+			producer := run.Definition.videoProducer(videoInput)
+			compressed := producer.Kind == "compress" && run.Steps[producer.ID].Video == video
+			options := subtitleMuxOptions{
+				overwrite:             compressed && (node.Settings.OverwriteCompress == nil || *node.Settings.OverwriteCompress),
+				replacePipelineTracks: compressed,
+			}
+			output, err := s.muxSubtitles(ctx, video, run.Steps[source], run.Definition.node(source).Settings, options)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			step.FinishedAt = time.Now().UnixMilli()
+			if err != nil {
+				run.Steps[node.ID] = step
+				run.fail(node.ID, "failed", err.Error())
+				return s.write(ctx, record)
+			}
+			step.Status, step.Phase, step.Video = "done", "", output
 		default:
 			// Reserve the dispatch before calling engines that do not support idempotency keys.
 			run.Steps[node.ID] = workflowStep{Status: "submitting"}
@@ -637,6 +746,66 @@ func (s workflowStore) advance(ctx context.Context, record *workflowRecord) erro
 	return s.write(ctx, record)
 }
 
+func (r *workflowRun) order() ([]workflowNode, error) {
+	if r.Target != "" {
+		return []workflowNode{r.Definition.node(r.Target)}, nil
+	}
+	return r.Definition.order(true)
+}
+
+func (r *workflowRun) readyToMux() bool {
+	order, err := r.order()
+	if err == nil {
+		for _, node := range order {
+			status := r.Steps[node.ID].Status
+			if status != "done" {
+				return node.Kind == "mux" && status == ""
+			}
+		}
+	}
+	return false
+}
+
+func (s workflowStore) muxSubtitles(ctx context.Context, video string, step workflowStep, settings workflowSettings, options subtitleMuxOptions) (string, error) {
+	ext := strings.ToLower(path.Ext(video))
+	if !mutablePath(video) || (ext != ".mkv" && ext != ".mp4") {
+		return "", fmt.Errorf("Tanam Subtitle membutuhkan video MKV atau MP4.")
+	}
+	language := settings.Language
+	if settings.Mode == "en" || settings.Mode == "id" {
+		language = settings.Mode
+	}
+	code := map[string]string{"id": "ind", "en": "eng", "ja": "jpn"}[language]
+	tracks := []subtitleMuxTrack{{path: step.Subtitle, language: code, preferred: true}}
+	if step.EnglishSubtitle != "" && step.EnglishSubtitle != step.Subtitle {
+		tracks = append(tracks, subtitleMuxTrack{path: step.EnglishSubtitle, language: "eng"})
+	}
+	for _, track := range tracks {
+		if !mutablePath(track.path) || !strings.EqualFold(path.Ext(track.path), ".srt") || s.checkInput(track.path) != nil {
+			return "", fmt.Errorf("File SRT tidak tersedia. Jalankan ulang node Subtitle.")
+		}
+	}
+	root, err := os.OpenRoot(s.directory)
+	if err != nil {
+		return "", fmt.Errorf("Downloads tidak tersedia.")
+	}
+	defer root.Close()
+	destination := ""
+	if !options.overwrite {
+		name, err := availableOutput(root, video, "sub", ext, nil)
+		if err != nil {
+			return "", fmt.Errorf("Nama file hasil Tanam Subtitle tidak bisa dibuat.")
+		}
+		destination = path.Base(name)
+	}
+	output, err := embedSubtitleTracks(ctx, root, video, tracks, destination, options)
+	if err != nil {
+		return "", fmt.Errorf("Gagal menanam subtitle: %w", err)
+	}
+	(&jobHistory{db: s.db}).recordSubtitleMux(ctx, root, video, output)
+	return output, nil
+}
+
 func workflowPaths(paths ...string) []string {
 	var result []string
 	seen := make(map[string]bool)
@@ -655,21 +824,34 @@ func (r *workflowRun) outputPaths(order []workflowNode) []string {
 		kinds[node.ID] = node.Kind
 	}
 	consumed := make(map[string]bool)
+	consumedVideo := make(map[string]bool)
 	for _, edge := range r.Definition.Edges {
-		if kind := kinds[edge.Target]; kind == "kiyo" || kind == "compress" {
-			consumed[r.Steps[edge.Source].Video] = true
+		step := r.Steps[edge.Source]
+		switch kinds[edge.Target] {
+		case "kiyo", "compress":
+			consumedVideo[r.Definition.videoProducer(edge.Source).ID] = true
+		case "mux":
+			if edge.Port == "subtitle" {
+				consumed[step.Subtitle], consumed[step.EnglishSubtitle] = true, true
+			} else {
+				consumedVideo[r.Definition.videoProducer(edge.Source).ID] = true
+			}
 		}
 	}
 	var paths []string
 	for _, node := range order {
 		step := r.Steps[node.ID]
 		switch node.Kind {
-		case "kiyo", "compress":
-			if !consumed[step.Video] {
+		case "kiyo", "compress", "mux":
+			if !consumedVideo[node.ID] {
 				paths = append(paths, step.Video)
 			}
 		case "subtitle":
-			paths = append(paths, step.Subtitle, step.EnglishSubtitle)
+			for _, file := range workflowPaths(step.Subtitle, step.EnglishSubtitle) {
+				if !consumed[file] {
+					paths = append(paths, file)
+				}
+			}
 		case "sink":
 			paths = append(paths, step.Outputs...)
 		}
@@ -684,7 +866,10 @@ func (s workflowStore) submit(ctx context.Context, node workflowNode, video stri
 	args := node.Settings
 	switch node.Kind {
 	case "kiyo":
-		options = map[string]any{"model": args.Model, "sensitivity": args.Sensitivity, "max1080": args.Max1080}
+		options = map[string]any{
+			"model": args.Model, "sensitivity": args.Sensitivity, "max1080": args.Max1080,
+			"skipCheck": args.SkipCheck == nil || *args.SkipCheck,
+		}
 	case "compress":
 		options = args.Compression
 	case "subtitle":
@@ -699,6 +884,14 @@ func (s workflowStore) submit(ctx context.Context, node workflowNode, video stri
 		return job, 400, err
 	}
 	payload["path"], payload["outputPolicy"] = video, "new"
+	if node.Kind == "kiyo" || node.Kind == "compress" {
+		if args.SampleStart != nil {
+			payload["sampleStart"] = *args.SampleStart
+		}
+		if args.OutputPolicy != "" {
+			payload["outputPolicy"] = args.OutputPolicy
+		}
+	}
 	raw, err = json.Marshal(payload)
 	if err != nil {
 		return job, 400, err
@@ -711,6 +904,10 @@ func (s workflowStore) submit(ctx context.Context, node workflowNode, video stri
 	response := httptest.NewRecorder()
 	s.jobs.ServeHTTP(response, req)
 	if response.Code >= 300 {
+		var conflict outputConflict
+		if response.Code == http.StatusConflict && json.Unmarshal(response.Body.Bytes(), &conflict) == nil && conflict.Code == "output_exists" {
+			return job, response.Code, fmt.Errorf("File hasil %q sudah ada. Ubah pengaturan nama output sebelum menjalankan kembali.", conflict.Path)
+		}
 		return job, response.Code, errors.New(strings.TrimSpace(response.Body.String()))
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &job); err != nil || job.ID == "" {

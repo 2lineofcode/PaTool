@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"strings"
 )
@@ -23,15 +24,19 @@ type workflowNode struct {
 }
 
 type workflowSettings struct {
-	Path        string              `json:"path,omitempty"`
-	Model       string              `json:"model,omitempty"`
-	Sensitivity string              `json:"sensitivity,omitempty"`
-	Max1080     bool                `json:"max1080,omitempty"`
-	Compression *compressionOptions `json:"compression,omitempty"`
-	Language    string              `json:"language,omitempty"`
-	Mode        string              `json:"mode,omitempty"`
-	Folder      string              `json:"folder,omitempty"`
-	Name        string              `json:"name,omitempty"`
+	Path              string              `json:"path,omitempty"`
+	Model             string              `json:"model,omitempty"`
+	Sensitivity       string              `json:"sensitivity,omitempty"`
+	Max1080           bool                `json:"max1080,omitempty"`
+	SkipCheck         *bool               `json:"skipCheck,omitempty"`
+	SampleStart       *float64            `json:"sampleStart,omitempty"`
+	OutputPolicy      string              `json:"outputPolicy,omitempty"`
+	Compression       *compressionOptions `json:"compression,omitempty"`
+	Language          string              `json:"language,omitempty"`
+	Mode              string              `json:"mode,omitempty"`
+	OverwriteCompress *bool               `json:"overwriteCompress,omitempty"`
+	Folder            string              `json:"folder,omitempty"`
+	Name              string              `json:"name,omitempty"`
 }
 
 type workflowEdge struct {
@@ -50,8 +55,31 @@ func (d workflowDefinition) node(id string) workflowNode {
 }
 
 func (d workflowDefinition) videoSource(id string) string {
+	return d.source(id, "video")
+}
+
+func (d workflowDefinition) sampleSource(id string) string {
+	for id != "" {
+		node := d.node(id)
+		if (node.Kind == "kiyo" || node.Kind == "compress") && node.Settings.SampleStart != nil {
+			return id
+		}
+		id = d.videoSource(id)
+	}
+	return ""
+}
+
+func (d workflowDefinition) videoProducer(id string) workflowNode {
+	node := d.node(id)
+	for node.Kind == "subtitle" {
+		node = d.node(d.videoSource(node.ID))
+	}
+	return node
+}
+
+func (d workflowDefinition) source(id, port string) string {
 	for _, edge := range d.Edges {
-		if edge.Target == id && edge.Port == "video" {
+		if edge.Target == id && edge.Port == port {
 			return edge.Source
 		}
 	}
@@ -73,7 +101,7 @@ func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 			inputs++
 		case "sink":
 			sinks++
-		case "kiyo", "compress", "subtitle":
+		case "kiyo", "compress", "subtitle", "mux":
 		default:
 			return nil, fmt.Errorf("Jenis node tidak dikenali.")
 		}
@@ -92,8 +120,8 @@ func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 		if source.ID == "" || target.ID == "" || source.Kind == "sink" || target.Kind == "input" || edge.Source == edge.Target {
 			return nil, fmt.Errorf("Sambungan node tidak valid.")
 		}
-		if edge.Port != "video" && (edge.Port != "subtitle" || source.Kind != "subtitle" || target.Kind != "sink") {
-			return nil, fmt.Errorf("Port subtitle hanya bisa disambungkan dari Subtitle ke Sink Output.")
+		if edge.Port != "video" && (edge.Port != "subtitle" || source.Kind != "subtitle" || (target.Kind != "sink" && target.Kind != "mux")) {
+			return nil, fmt.Errorf("Sambungkan port SRT dari Subtitle ke Tanam Subtitle atau Sink Output.")
 		}
 		if incoming[edge.Target] == nil {
 			incoming[edge.Target] = make(map[string]bool)
@@ -123,6 +151,9 @@ func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 				if !incoming[node.ID]["video"] {
 					return nil, fmt.Errorf("Sambungkan masukan video pada setiap node proses.")
 				}
+				if node.Kind == "mux" && !incoming[node.ID]["subtitle"] {
+					return nil, fmt.Errorf("Sambungkan masukan SRT pada node Tanam Subtitle.")
+				}
 			}
 		}
 	}
@@ -147,6 +178,16 @@ func (d workflowDefinition) order(run bool) ([]workflowNode, error) {
 }
 
 func (s workflowSettings) validate(kind string) error {
+	if kind == "kiyo" || kind == "compress" {
+		if s.SampleStart != nil && (*s.SampleStart < 0 || math.IsNaN(*s.SampleStart) || math.IsInf(*s.SampleStart, 0)) {
+			return fmt.Errorf("Detik mulai sample tidak valid.")
+		}
+		switch s.OutputPolicy {
+		case "", "new", "overwrite", "ask":
+		default:
+			return fmt.Errorf("Pilihan file hasil tidak valid.")
+		}
+	}
 	switch kind {
 	case "input":
 		if !mutablePath(s.Path) || !videoExtensions[strings.ToLower(path.Ext(s.Path))] {

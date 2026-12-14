@@ -152,7 +152,11 @@ func remuxPreview(ctx context.Context, root *os.Root, name string) (string, erro
 	return path.Join(path.Dir(name), destination), nil
 }
 
-func fileActionHandler(directory string) http.HandlerFunc {
+func fileActionHandler(directory string, histories ...*jobHistory) http.HandlerFunc {
+	var history *jobHistory
+	if len(histories) > 0 {
+		history = histories[0]
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			http.Error(w, "JSON required", 415)
@@ -242,6 +246,7 @@ func fileActionHandler(directory string) http.HandlerFunc {
 			output, err := embedSubtitle(r.Context(), root, video, request.Paths[1:], request.Name, request.Overwrite)
 			switch {
 			case err == nil:
+				history.recordSubtitleMux(r.Context(), root, video, output)
 				result.Completed = append(result.Completed, output)
 			case os.IsExist(err):
 				result.Failed[video] = "Nama tersebut sudah digunakan."

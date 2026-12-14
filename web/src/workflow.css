@@ -63,6 +63,7 @@
 [data-kind="kiyo"] { --workflow-node-accent: light-dark(#6542a4, #c6a5ff); }
 [data-kind="compress"] { --workflow-node-accent: light-dark(#80540d, #efbd67); }
 [data-kind="subtitle"] { --workflow-node-accent: light-dark(#12685b, #79d8c5); }
+[data-kind="mux"] { --workflow-node-accent: light-dark(#396237, #a8dd9a); }
 .workflow-node { width: 168px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--card-foreground); box-shadow: 0 2px 6px rgb(0 0 0 / 12%); }
 .workflow-node[data-selected] { border-color: var(--workflow-node-accent, var(--ring)); box-shadow: 0 0 0 1px var(--workflow-node-accent, var(--ring)); }
 .workflow-node-card { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px; text-align: left; cursor: grab; }
@@ -75,6 +76,11 @@
 .workflow-node-facts > div { display: flex; justify-content: space-between; gap: 4px; }
 .workflow-node-facts dt { color: var(--muted-foreground); }
 .workflow-node-facts dd { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.workflow-node-facts [data-bitrate-tone] { font-weight: 600; }
+.workflow-node-facts [data-bitrate-tone="source"] { color: var(--workflow-node-accent); }
+.workflow-node-facts [data-bitrate-tone="lower"] { color: var(--positive); }
+.workflow-node-facts [data-bitrate-tone="near"] { color: light-dark(var(--color-orange-700), var(--color-orange-400)); }
+.workflow-node-facts [data-bitrate-tone="higher"] { color: var(--destructive); }
 .workflow-node-hint { padding: 6px 9px; border-top: 1px solid var(--border); }
 .workflow-node-status { display: grid; gap: 6px; padding: 6px 9px 8px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); }
 .workflow-node .job-timing, .workflow-output-state .job-timing { display: grid; gap: 3px; margin: 0; padding-block: 6px 8px; border-bottom: 0; }
@@ -110,6 +116,8 @@
 .workflow-fields label { font-weight: 550; }
 .workflow-fields select { font-weight: 400; }
 .workflow-fields .workflow-check { display: flex; align-items: center; }
+.workflow-execution-fields { display: grid; min-width: 0; gap: 12px; border-top: 1px solid var(--border); padding-top: 6px; }
+.workflow-execution-fields legend { padding-right: 8px; font-size: 12px; font-weight: 600; }
 .workflow-output { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .workflow-output-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .workflow-output-heading h3, .workflow-output-file h4 { font-weight: 600; }
