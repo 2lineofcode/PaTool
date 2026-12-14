@@ -243,7 +243,18 @@ func restoreTrashHandler(directory string) http.HandlerFunc {
 	}
 }
 
-func purgeTrash(directory string, now time.Time) error {
+func emptyTrashHandler(directory string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := purgeTrash(directory, time.Now(), true); err != nil {
+			log.Printf("empty trash: %v", err)
+			http.Error(w, "Trash gagal dikosongkan sepenuhnya. Coba lagi.", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func purgeTrash(directory string, now time.Time, all bool) error {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return err
@@ -263,12 +274,14 @@ func purgeTrash(directory string, now time.Time) error {
 		expired := path.Join(base, "expired")
 		if _, err := root.Lstat(expired); os.IsNotExist(err) {
 			entry, err := readTrashEntry(root, id)
-			if err != nil || now.Before(entry.ExpiresAt) {
+			if err != nil || (!all && now.Before(entry.ExpiresAt)) {
 				continue
 			}
 			// Claim the payload atomically so a restore can never move a partially purged folder.
-			if err := renameFile(root, path.Join(base, "item"), expired); err != nil && !os.IsNotExist(err) {
-				failures = errors.Join(failures, err)
+			if err := renameFile(root, path.Join(base, "item"), expired); err != nil {
+				if !os.IsNotExist(err) && !os.IsExist(err) {
+					failures = errors.Join(failures, err)
+				}
 				continue
 			}
 		} else if err != nil {
@@ -288,7 +301,7 @@ func runTrashCleanup(ctx context.Context, directory string) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if err := purgeTrash(directory, time.Now()); err != nil && !os.IsNotExist(err) {
+		if err := purgeTrash(directory, time.Now(), false); err != nil && !os.IsNotExist(err) {
 			log.Printf("trash cleanup: %v", err)
 		}
 		select {

@@ -121,7 +121,7 @@ func TestTrashCleanupAfterRestart(t *testing.T) {
 	if err := root.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := purgeTrash(directory, now); err != nil {
+	if err := purgeTrash(directory, now, false); err != nil {
 		t.Fatal(err)
 	}
 	remaining, err := os.ReadDir(filepath.Join(directory, trashDirectory))
@@ -130,5 +130,66 @@ func TestTrashCleanupAfterRestart(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(directory, trashDirectory, remaining[0].Name(), "item")); err != nil || string(data) != "recent" {
 		t.Fatal(string(data), err)
+	}
+}
+
+func TestEmptyTrash(t *testing.T) {
+	directory := t.TempDir()
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	handler := emptyTrashHandler(directory)
+	empty := func() {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest(http.MethodDelete, "/api/files/trash", nil))
+		if w.Code != http.StatusNoContent {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	empty() // A Trash directory may not exist yet.
+	if err := root.Mkdir("folder", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"clip.mkv", "folder/sub.srt", "keep.mkv"} {
+		if err := root.WriteFile(name, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"clip.mkv", "folder"} {
+		if err := moveToTrash(root, name, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A move writes metadata before the payload is moved into Trash.
+	pending := trashEntry{ID: strings.Repeat("A", 26), Path: "pending", ExpiresAt: time.Now().Add(trashRetention)}
+	base := filepath.Join(trashDirectory, pending.ID)
+	if err := root.Mkdir(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(filepath.Join(base, "info.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	empty()
+	remaining, err := trashEntries(root)
+	if err != nil || len(remaining) != 1 || remaining[0].Name() != pending.ID {
+		t.Fatal(remaining, err)
+	}
+	if data, err := root.ReadFile("keep.mkv"); err != nil || string(data) != "keep.mkv" {
+		t.Fatal(string(data), err)
+	}
+	if err := root.WriteFile(filepath.Join(base, "item"), []byte("payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	empty()
+	empty()
+	if remaining, err := trashEntries(root); err != nil || len(remaining) != 0 {
+		t.Fatal(remaining, err)
 	}
 }

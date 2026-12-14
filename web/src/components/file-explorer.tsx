@@ -944,7 +944,6 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           <Dialog.Title>Trash</Dialog.Title>
           <Dialog.Description>Item dihapus permanen 3 hari setelah dipindahkan ke Trash.</Dialog.Description>
           <FileTrash busy={busy} setBusy={setBusy} onRestore={() => setRevision(value => value + 1)} />
-          <div className="file-dialog-actions"><Dialog.Close asChild><Button type="button" variant="outline" disabled={busy}>Tutup</Button></Dialog.Close></div>
         </> : modal === 'preview-copy' ? <>
           <Dialog.Title>Membuat salinan preview</Dialog.Title>
           <Dialog.Description className="break-all">{name}</Dialog.Description>

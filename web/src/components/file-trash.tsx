@@ -1,7 +1,9 @@
 import { LoadingLines } from '@/components/ui/skeleton'
 import { useEffect, useState } from 'react'
+import { Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowRight01Icon, File01Icon, FolderOpenIcon, Search01Icon } from '@hugeicons/core-free-icons'
+import { ConfirmAction } from '@/components/confirm-action'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { trashFolderContents } from '@/lib/file-selection'
@@ -56,6 +58,22 @@ export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Item gagal dipulihkan.')
     } finally {
+      setBusy(false)
+    }
+  }
+
+  async function emptyTrash() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/files/trash', { method: 'DELETE' })
+      if (!response.ok) throw new Error((await response.text()).trim() || 'Trash gagal dikosongkan.')
+      setItems([])
+      openFolder('')
+    } finally {
+      setReload(value => value + 1)
       setBusy(false)
     }
   }
@@ -128,5 +146,13 @@ export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy
         </li>)}
       </ul>}
       </>}
+    <div className="file-dialog-actions">
+      <ConfirmAction title="Kosongkan Trash?"
+        description="Semua item di Trash akan dihapus permanen, termasuk item di luar folder atau hasil pencarian ini. Item yang dihapus tidak bisa dipulihkan."
+        confirmLabel="Delete all forever" onConfirm={emptyTrash}>
+        <Button type="button" variant="destructive" className="mr-auto" disabled={busy || !items?.length}>Delete all forever</Button>
+      </ConfirmAction>
+      <Dialog.Close asChild><Button type="button" variant="outline" disabled={busy}>Tutup</Button></Dialog.Close>
+    </div>
   </>
 }

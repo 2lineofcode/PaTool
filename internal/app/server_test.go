@@ -26,6 +26,13 @@ func TestServerFrontendHealthAndMutationProtection(t *testing.T) {
 			t.Errorf("%s: cross-origin mutation returned %d", path, response.Code)
 		}
 	}
+	request := httptest.NewRequest(http.MethodDelete, "/api/files/trash", nil)
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	response := httptest.NewRecorder()
+	server.Handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Errorf("cross-origin Trash purge returned %d", response.Code)
+	}
 }
 
 func TestFrontendGPUInfo(t *testing.T) {

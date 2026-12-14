@@ -70,6 +70,7 @@ func newServer(dist fs.FS, history *jobHistory, logDirectory string, subtitle *s
 	mux.Handle("POST /api/files/upload", http.NewCrossOriginProtection().Handler(uploadHandler("/host/disk")))
 	mux.Handle("POST /api/files/action", http.NewCrossOriginProtection().Handler(fileActionHandler("/host/disk", history)))
 	mux.HandleFunc("GET /api/files/trash", listTrashHandler("/host/disk"))
+	mux.Handle("DELETE /api/files/trash", http.NewCrossOriginProtection().Handler(emptyTrashHandler("/host/disk")))
 	mux.Handle("POST /api/files/trash/{id}/restore", http.NewCrossOriginProtection().Handler(restoreTrashHandler("/host/disk")))
 	mux.HandleFunc("GET /api/files/archive", archiveHandler("/host/disk"))
 	mux.HandleFunc("GET /api/files/metadata", mediaMetadataHandler("/host/disk"))
