@@ -19,9 +19,10 @@ var (
 )
 
 type fileProgressEvidence struct {
-	ltx, subtitled, subtitleOutput, unfinished map[string]bool
-	compressed                                 map[string]string
-	muxed                                      map[string]subtitleMux
+	subtitled, subtitleOutput, unfinished map[string]bool
+	ltx                                   map[string]string
+	compressed                            map[string]string
+	muxed                                 map[string]subtitleMux
 }
 
 type subtitleMux struct {
@@ -31,7 +32,7 @@ type subtitleMux struct {
 
 func readFileProgress(ctx context.Context, history *jobHistory) fileProgressEvidence {
 	e := fileProgressEvidence{
-		ltx: map[string]bool{}, subtitled: map[string]bool{}, subtitleOutput: map[string]bool{},
+		ltx: map[string]string{}, subtitled: map[string]bool{}, subtitleOutput: map[string]bool{},
 		unfinished: map[string]bool{}, compressed: map[string]string{}, muxed: map[string]subtitleMux{},
 	}
 	if history == nil {
@@ -63,7 +64,7 @@ func readFileProgress(ctx context.Context, history *jobHistory) fileProgressEvid
 			switch engine {
 			case "kiyo":
 				if job.Model == "kiyo-ltx-v1" {
-					e.ltx[job.Output] = true
+					e.ltx[job.Output] = job.Input
 				}
 			case "compress":
 				e.compressed[job.Output] = job.Input
@@ -148,6 +149,10 @@ func (c *embeddedSubtitleCache) hasSubtitle(ctx context.Context, root *os.Root, 
 }
 
 func (e fileProgressEvidence) folder(ctx context.Context, root *os.Root, folder string, cache *embeddedSubtitleCache) string {
+	return e.inspectFolder(ctx, root, folder, cache, nil)
+}
+
+func (e fileProgressEvidence) inspectFolder(ctx context.Context, root *os.Root, folder string, cache *embeddedSubtitleCache, retain func(output string, info fs.FileInfo, predecessors ...string)) string {
 	entries, err := fs.ReadDir(root.FS(), folder)
 	if err != nil {
 		return ""
@@ -195,6 +200,7 @@ func (e fileProgressEvidence) folder(ctx context.Context, root *os.Root, folder 
 		video, exists := videoStems[stem]
 		return sidecars[stem] && (!exists || video != "")
 	}
+	complete := false
 	for _, video := range videos {
 		source := video.name
 		if mux, ok := e.muxed[source]; ok && mux.size == video.info.Size() && mux.modNS == video.info.ModTime().UnixNano() {
@@ -211,15 +217,28 @@ func (e fileProgressEvidence) folder(ctx context.Context, root *os.Root, folder 
 				input = videoStems[inputStem]
 			}
 		}
-		if compressed || e.ltx[source] || isLTXStem(fileStem(source)) {
+		_, ltxOutput := e.ltx[source]
+		if compressed || ltxOutput || isLTXStem(fileStem(source)) {
 			progress = "partial"
 		}
-		ltx := e.ltx[input] || isLTXStem(inputStem)
+		original, ltx := e.ltx[input]
 		subtitled := e.subtitled[source] || e.subtitled[input] || hasSidecar(fileStem(source)) || hasSidecar(inputStem)
-		if compressed && ltx && subtitled &&
+		if compressed && (ltx || isLTXStem(inputStem)) && subtitled &&
 			cache.hasSubtitle(ctx, root, video.name, video.info) {
-			return "complete"
+			if retain == nil {
+				return "complete"
+			}
+			complete = true
+			if !ltx {
+				if match := ltxFileStem.FindStringSubmatch(inputStem); match != nil {
+					original = videoStems[match[1]]
+				}
+			}
+			retain(video.name, video.info, source, input, original)
 		}
+	}
+	if complete {
+		return "complete"
 	}
 	return progress
 }

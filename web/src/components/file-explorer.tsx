@@ -1,3 +1,4 @@
+import { fileTotalSize } from '@/lib/downloads'
 import { LoadingLines, LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { ComparisonLoading, VideoLoading } from '@/components/media-loading'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -5,6 +6,7 @@ import type { CSSProperties, ReactNode, MouseEvent, KeyboardEvent, DragEvent, Po
 import { ContextMenu, Dialog } from 'radix-ui'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { FolderOpenIcon, File01Icon, Download04Icon, RefreshIcon, GridViewIcon, ListViewIcon, Layout3ColumnIcon, FolderLibraryIcon, InformationCircleIcon, Edit02Icon, Delete02Icon, ArrowRight01Icon, ArrowDown01Icon, Cancel01Icon, SubtitleIcon, Video01Icon, Layers01Icon, PlayIcon, Search01Icon, ScissorsIcon, ClipboardPasteIcon, Upload04Icon } from '@hugeicons/core-free-icons'
+import { FileCleanup } from '@/components/file-cleanup'
 import { CheckmarkCircle02Icon, FileCodeIcon, FileSpreadsheetIcon, FileTextIcon, FileZipIcon, FolderAddIcon, GitBranchIcon, Image01Icon, Loading03Icon, MusicNote01Icon, Pdf01Icon } from '@hugeicons/core-free-icons'
 import { navigate } from '@/lib/navigation'
 import { Badge } from '@/components/ui/badge'
@@ -167,8 +169,9 @@ function TreeNode({ item, depth, render, search, filter, revision }: { item: Ite
 const minColumnWidth = 220
 const maxColumnWidth = 1000
 
-function FileColumn({ path, revision, entries, children }: { path: string; revision: number; entries?: Item[] | null; children: (items: Item[] | null, error: string) => ReactNode }) {
+function FileColumn({ path, revision, entries, children }: { path: string; revision: number; entries?: Item[] | null; children: (items: Item[] | null, error: string, folderSizes: Record<string, number>) => ReactNode }) {
   const [items, setItems] = useState<Item[] | null>(null)
+  const [folderSizes, setFolderSizes] = useState<Record<string, number>>({})
   const [error, setError] = useState('')
   const [width, setWidth] = useState<number>()
   const column = useRef<HTMLDivElement>(null)
@@ -209,8 +212,16 @@ function FileColumn({ path, revision, entries, children }: { path: string; revis
     })
     return () => controller.abort()
   }, [path, revision, entries])
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`/api/files/folder-sizes?${query(path)}`, { signal: controller.signal, cache: 'no-store' })
+      .then(async response => response.ok ? await response.json() as Record<string, number> : {})
+      .then(sizes => { if (!controller.signal.aborted) setFolderSizes(sizes) })
+      .catch(() => { if (!controller.signal.aborted) setFolderSizes({}) })
+    return () => controller.abort()
+  }, [path, revision])
   return <div className="file-column" data-folder={path} data-current={entries !== undefined || undefined} ref={column} style={{ flexBasis: width }}>
-    {children(visibleItems, entries === undefined ? error : '')}
+    {children(visibleItems, entries === undefined ? error : '', folderSizes)}
     <div className="file-column-resize" role="separator" aria-orientation="vertical" aria-label={`Lebar kolom ${folderLabel(path)}`} aria-valuemin={minColumnWidth} aria-valuemax={maxColumnWidth} aria-valuenow={width ?? 340} tabIndex={0}
       title="Klik dua kali untuk menyesuaikan lebar kolom" onDoubleClick={fitColumn}
       onPointerDown={event => {
@@ -235,6 +246,8 @@ function FileColumn({ path, revision, entries, children }: { path: string; revis
       }} />
   </div>
 }
+
+type FileTotals = { downloadsBytes: number | null; cleanupBytes: number | null; trashBytes: number | null }
 
 export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload: (files: File[], folder: string) => void; uploadRevision: number }) {
   const [folder, setFolder] = useState(currentFolder)
@@ -291,6 +304,25 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   const known = useRef(new Map<string, Item>())
   const listed = useRef({ folder, search, revision })
   const listingRevision = revision + uploadRevision
+  const [totals, setTotals] = useState<FileTotals>()
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const response = await fetch('/api/files/totals', { signal: controller.signal, cache: 'no-store' })
+        if (!response.ok) throw new Error('Total file gagal dimuat.')
+        const result = await response.json() as FileTotals
+        if (!controller.signal.aborted) setTotals(result)
+      } catch {
+        if (!controller.signal.aborted) setTotals(undefined)
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 30_000)
+      }
+    }
+    void refresh()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [listingRevision])
   const chosen = selected.map(path => known.current.get(path)).filter((item): item is Item => !!item)
   const detailsItem = columns && selected.length === 1 ? chosen[0] : undefined
   const canCompare = selected.length === 2 && chosen.length === 2 && chosen.every(item => !item.directory && videoType(item.name))
@@ -673,10 +705,11 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     setWorkflowSources(chosen.map(item => item.path))
     setModal('workflow')
   }
-  function renderItem(item: Item, depth = 0, expand?: ReactNode) {
+  function renderItem(item: Item, depth = 0, expand?: ReactNode, folderSize?: number) {
     known.current.set(item.path, item)
     const active = selected.includes(item.path)
     const columnFolder = columns && item.directory
+    const columnSize = item.directory ? folderSize : item.size
     const kind = fileKind(item)
     return <ContextMenu.Root key={item.path}>
       <ContextMenu.Trigger asChild>
@@ -711,6 +744,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
               aria-label={item.progress === 'complete' ? 'Pipeline lengkap' : 'Sudah diproses sebagian'}>
               <HugeiconsIcon icon={CheckmarkCircle02Icon} size={14} aria-hidden="true" />
             </span>}
+            {columns && typeof columnSize === 'number' && <span className="file-column-size" title={columnFolder ? 'Total isi folder' : undefined}>{size(columnSize)}</span>}
             {columnFolder && <HugeiconsIcon icon={ArrowRight01Icon} className="file-column-chevron" size={14} />}
           </div>
           <span className="file-meta file-size">{item.directory ? 'Folder' : size(item.size)}</span>
@@ -787,7 +821,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
   function hasFiles(event: DragEvent) { return event.dataTransfer.types.includes('Files') }
   return <section className="file-explorer" aria-label="File explorer Downloads"
     onKeyDown={event => {
-      if (event.defaultPrevented || modal || (event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), select, textarea, [contenteditable], [role="menu"]'))) return
+      if (event.defaultPrevented || modal || (event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), select, textarea, [contenteditable], [role="menu"], [role="alertdialog"]'))) return
       if (event.key === 'Escape' && cutPaths.length && !busy) setCutPaths([])
       if (!busy && selected.length) {
         const action = fileShortcut(event.nativeEvent)
@@ -847,7 +881,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
     <div className="files-toolbar">
       <nav className="file-breadcrumb" aria-label="Lokasi folder">{breadcrumb('', 'Downloads')}{parts.map((part, index) => <span key={index}><span aria-hidden="true">/</span>{breadcrumb(parts.slice(0, index + 1).join('/'), part)}</span>)}</nav>
       <div className="header-actions">
-        <Button variant="outline" disabled={busy} onClick={event => { dialogTrigger.current = event.currentTarget; setModal('trash') }}><HugeiconsIcon icon={Delete02Icon} size={16} />Trash</Button>
+        <Button variant="outline" disabled={busy} onClick={event => { dialogTrigger.current = event.currentTarget; setModal('trash') }}><HugeiconsIcon icon={Delete02Icon} size={16} />Trash <strong className="font-bold tabular-nums">{fileTotalSize(totals?.trashBytes)}</strong></Button>
         <Button variant="outline" disabled={busy} onClick={() => showModal('mkdir')}>New Folder</Button>
         <Button variant="outline" disabled={busy} onClick={() => uploadInput.current?.click()}>Upload</Button>
         <input ref={uploadInput} type="file" multiple hidden aria-label="Upload file" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; uploadFiles(files) }} />
@@ -859,6 +893,12 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
       <div className="file-search"><HugeiconsIcon icon={Search01Icon} size={18} /><Input type="search" aria-label="Cari file" placeholder="Cari nama termasuk subfolder…" value={search} onChange={event => { setSearch(event.target.value); resetSelection() }} /></div>
       <select aria-label="Filter jenis file" value={filter} onChange={event => { setFilter(event.target.value as FileFilter); resetSelection() }}>{([['all', 'Semua jenis'], ['video', 'Video'], ['audio', 'Audio'], ['subtitle', 'Subtitle'], ['image', 'Gambar'], ['folder', 'Folder'], ['other', 'Lainnya']] as const).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
       {(search || filter !== 'all') && <Button variant="ghost" size="sm" onClick={resetFilters}>Reset</Button>}
+      <span className="ml-auto shrink-0 whitespace-nowrap text-sm text-muted-foreground" title="Total ukuran file yang terlihat di seluruh Downloads">Total Downloads <strong className="font-bold text-foreground tabular-nums">{fileTotalSize(totals?.downloadsBytes)}</strong></span>
+      <FileCleanup total={fileTotalSize(totals?.cleanupBytes)} disabled={busy} onResult={result => {
+        setStatusMessage(`${result.completed.length} video dipindahkan ke Trash.`)
+        setActionError(Object.keys(result.failed).length ? failureMessage(result) : '')
+        if (result.completed.length) setRevision(value => value + 1)
+      }} />
     </div>
     <div className="file-selection-bar">
       <span role="status">{dragPaths.length ? dropTarget === undefined ? `Seret ${dragPaths.length} item ke folder tujuan` : `Lepas untuk pindah ke ${folderLabel(dropTarget)}` : busy && !modal ? 'Memindahkan item…' : cutPaths.length ? `${cutPaths.length} item dipotong. Buka folder tujuan lalu tempel.` : selected.length ? `${selected.length} dipilih` : `${filtered.length} dari ${entries?.length ?? 0} item`}</span>
@@ -895,12 +935,12 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
           const path = parts.slice(0, index).join('/')
           const current = path === folder
           const currentEntries = listed.current.folder === folder && !listed.current.search.trim() ? entries : null
-          return <FileColumn key={path} path={path} entries={current ? currentEntries : undefined} revision={listingRevision}>{(items, columnError) => {
+          return <FileColumn key={path} path={path} entries={current ? currentEntries : undefined} revision={listingRevision}>{(items, columnError, folderSizes) => {
             const visible = items?.filter(item => matchesFile(item, '', filter))
             return <>
               <div className="file-column-heading" title={folderLabel(path)} data-drop-folder={path} data-drop-active={dropTarget === path || undefined}>{label}</div>
               <div className="file-column-items" role={visible ? 'listbox' : undefined} aria-label={visible ? folderLabel(path) : undefined} aria-multiselectable={visible ? true : undefined} onKeyDown={shortcuts}>
-                {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <FileLoading label="Memuat folder…" count={5} compact /> : visible.map(item => renderItem(item))}
+                {columnError ? <p className="file-column-message" role="alert">{columnError}</p> : !visible ? <FileLoading label="Memuat folder…" count={5} compact /> : visible.map(item => renderItem(item, 0, undefined, folderSizes[item.name]))}
               </div>
               {visible && !visible.length && (current ? !error && emptyState(!!items?.length) : !columnError && <p className="file-column-message">{items?.length ? 'Tidak ada item yang cocok.' : 'Folder kosong.'}</p>)}
             </>
@@ -943,7 +983,7 @@ export function FileExplorer({ enqueueUpload, uploadRevision }: { enqueueUpload:
         {modal === 'workflow' ? <FileWorkflowForm sources={workflowSources} busy={busy} setBusy={setBusy} /> : modal === 'trash' ? <>
           <Dialog.Title>Trash</Dialog.Title>
           <Dialog.Description>Item dihapus permanen 3 hari setelah dipindahkan ke Trash.</Dialog.Description>
-          <FileTrash busy={busy} setBusy={setBusy} onRestore={() => setRevision(value => value + 1)} />
+          <FileTrash busy={busy} setBusy={setBusy} onChange={() => setRevision(value => value + 1)} />
         </> : modal === 'preview-copy' ? <>
           <Dialog.Title>Membuat salinan preview</Dialog.Title>
           <Dialog.Description className="break-all">{name}</Dialog.Description>

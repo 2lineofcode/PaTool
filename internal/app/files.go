@@ -122,6 +122,57 @@ func searchFiles(ctx context.Context, root *os.Root, folder, query string) ([]se
 	return result, err
 }
 
+func folderSizes(ctx context.Context, root fs.FS, folder string, entries []os.DirEntry) map[string]int64 {
+	sizes := make(map[string]int64)
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			break
+		}
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		total, err := fileTreeSize(ctx, root, filepath.Join(folder, entry.Name()), false)
+		if err == nil {
+			sizes[entry.Name()] = total
+		}
+	}
+	return sizes
+}
+
+// fileTreeSize counts regular file bytes without following symlinks.
+func fileTreeSize(ctx context.Context, root fs.FS, start string, includeHidden bool) (int64, error) {
+	var total int64
+	err := fs.WalkDir(root, start, func(name string, entry fs.DirEntry, err error) error {
+		if os.IsNotExist(err) && name != start {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !includeHidden && name != start && strings.HasPrefix(entry.Name(), ".") {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Type().IsRegular() {
+			info, err := entry.Info()
+			if os.IsNotExist(err) && name != start {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, err
+}
+
 func filesHandler(directory string, mode string, histories ...*jobHistory) http.HandlerFunc {
 	cache := embeddedSubtitleCache{slots: make(chan struct{}, 2), results: make(map[string]embeddedSubtitleResult)}
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +199,23 @@ func filesHandler(directory string, mode string, histories ...*jobHistory) http.
 		info, err := file.Stat()
 		if err != nil {
 			http.Error(w, "File unavailable", 404)
+			return
+		}
+		if mode == "folder-sizes" {
+			if !info.IsDir() {
+				http.Error(w, "Not a folder", 400)
+				return
+			}
+			entries, err := file.ReadDir(-1)
+			if err != nil {
+				http.Error(w, "Cannot read folder", 403)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(folderSizes(ctx, root.FS(), path, entries))
 			return
 		}
 		if mode != "list" {

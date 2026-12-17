@@ -12,7 +12,7 @@ type TrashEntry = { id: string; path: string; directory: boolean; expiresAt: str
 const expiryFormat = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
 const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
-export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy: (busy: boolean) => void; onRestore: () => void }) {
+export function FileTrash({ busy, setBusy, onChange }: { busy: boolean; setBusy: (busy: boolean) => void; onChange: () => void }) {
   const [items, setItems] = useState<TrashEntry[] | null>(null)
   const [reload, setReload] = useState(0)
   const [folder, setFolder] = useState('')
@@ -54,7 +54,7 @@ export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy
       setItems(current => current?.filter(entry => entry.id !== item.id) ?? null)
       setRenameID('')
       setNotice(`${newName ?? basename(item.path)} dipulihkan.`)
-      onRestore()
+      onChange()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Item gagal dipulihkan.')
     } finally {
@@ -74,6 +74,29 @@ export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy
       openFolder('')
     } finally {
       setReload(value => value + 1)
+      onChange()
+      setBusy(false)
+    }
+  }
+
+  async function restoreAll() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/files/trash/restore-all', { method: 'POST' })
+      if (!response.ok) throw new Error((await response.text()).trim() || 'Trash gagal dipulihkan.')
+      const result = await response.json() as { completed: string[]; failed: Record<string, string> }
+      const restored = new Set(result.completed)
+      const failures = Object.values(result.failed)
+      setItems(current => current?.filter(entry => !restored.has(entry.id)) ?? null)
+      openFolder('')
+      setNotice(`${restored.size} item dipulihkan ke folder asal.`)
+      if (failures.length) setError(`${failures.length} item gagal dipulihkan. ${failures[0]}`)
+    } finally {
+      setReload(value => value + 1)
+      onChange()
       setBusy(false)
     }
   }
@@ -147,11 +170,18 @@ export function FileTrash({ busy, setBusy, onRestore }: { busy: boolean; setBusy
       </ul>}
       </>}
     <div className="file-dialog-actions">
-      <ConfirmAction title="Kosongkan Trash?"
-        description="Semua item di Trash akan dihapus permanen, termasuk item di luar folder atau hasil pencarian ini. Item yang dihapus tidak bisa dipulihkan."
-        confirmLabel="Delete all forever" onConfirm={emptyTrash}>
-        <Button type="button" variant="destructive" className="mr-auto" disabled={busy || !items?.length}>Delete all forever</Button>
-      </ConfirmAction>
+      <div className="mr-auto flex gap-2">
+        <ConfirmAction title="Kosongkan Trash?"
+          description="Semua item di Trash akan dihapus permanen, termasuk item di luar folder atau hasil pencarian ini. Item yang dihapus tidak bisa dipulihkan."
+          confirmLabel="Delete all forever" onConfirm={emptyTrash}>
+          <Button type="button" variant="destructive" disabled={busy || !items?.length}>Delete all forever</Button>
+        </ConfirmAction>
+        <ConfirmAction title="Pulihkan semua item?"
+          description="Semua item di Trash akan dipulihkan ke folder asal, termasuk item di luar folder atau hasil pencarian ini. Item dengan nama yang bentrok tetap di Trash."
+          confirmLabel="Restore All" confirmVariant="default" onConfirm={restoreAll}>
+          <Button type="button" variant="outline" disabled={busy || !items?.length}>Restore All</Button>
+        </ConfirmAction>
+      </div>
       <Dialog.Close asChild><Button type="button" variant="outline" disabled={busy}>Tutup</Button></Dialog.Close>
     </div>
   </>

@@ -60,6 +60,33 @@ func TestFilesBrowseDownloadAndBoundary(t *testing.T) {
 	}
 }
 
+func TestFileColumnFolderSizes(t *testing.T) {
+	root := t.TempDir()
+	for _, folder := range []string{"one/nested", "one/.hidden", "empty"} {
+		if err := os.MkdirAll(filepath.Join(root, folder), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range map[string]string{"one/main": "abc", "one/nested/child": "de", "one/.hidden/child": "ignored", "one/.temp": "ignored", "outside": "ignored"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../outside", filepath.Join(root, "one/link")); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	filesHandler(root, "folder-sizes")(response, httptest.NewRequest("GET", "/api/files/folder-sizes", nil))
+	var sizes map[string]int64
+	if err := json.Unmarshal(response.Body.Bytes(), &sizes); err != nil {
+		t.Fatal(err)
+	}
+	empty, found := sizes["empty"]
+	if response.Code != 200 || len(sizes) != 2 || sizes["one"] != 5 || !found || empty != 0 {
+		t.Fatalf("folder sizes: %d %v", response.Code, sizes)
+	}
+}
+
 func TestFilesFolderProgress(t *testing.T) {
 	dir := t.TempDir()
 	folder := filepath.Join(dir, "Video")

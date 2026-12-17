@@ -339,6 +339,7 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .file-column .file-item { display: block; min-height: 32px; padding: 6px 8px; border: 0; }
 .file-column .file-primary { gap: 8px; }
 .file-column .file-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-column-size { flex-shrink: 0; padding: 1px 5px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .file-column-measuring :is(.file-column-heading, .file-primary) { width: max-content; }
 .file-column .file-meta { display: none; }
 .file-column .file-item[data-open-folder] { background: var(--secondary); color: var(--foreground); font-weight: 500; }

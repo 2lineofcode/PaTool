@@ -146,6 +146,25 @@ func trashEntries(root *os.Root) ([]fs.DirEntry, error) {
 	return fs.ReadDir(root.FS(), trashDirectory)
 }
 
+func visibleTrashEntries(root *os.Root, now time.Time) ([]trashEntry, error) {
+	directories, err := trashEntries(root)
+	if err != nil {
+		return nil, err
+	}
+	items := []trashEntry{}
+	for _, directory := range directories {
+		entry, err := readTrashEntry(root, directory.Name())
+		if err != nil || !now.Before(entry.ExpiresAt) {
+			continue
+		}
+		item, err := root.Lstat(path.Join(trashDirectory, entry.ID, "item"))
+		if err == nil && (item.IsDir() || item.Mode().IsRegular()) {
+			items = append(items, entry)
+		}
+	}
+	return items, nil
+}
+
 func listTrashHandler(directory string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		root, err := os.OpenRoot(directory)
@@ -154,22 +173,10 @@ func listTrashHandler(directory string) http.HandlerFunc {
 			return
 		}
 		defer root.Close()
-		directories, err := trashEntries(root)
+		items, err := visibleTrashEntries(root, time.Now())
 		if err != nil {
 			http.Error(w, "Trash tidak tersedia.", 503)
 			return
-		}
-		items := []trashEntry{}
-		now := time.Now()
-		for _, directory := range directories {
-			entry, err := readTrashEntry(root, directory.Name())
-			if err != nil || !now.Before(entry.ExpiresAt) {
-				continue
-			}
-			item, err := root.Lstat(path.Join(trashDirectory, entry.ID, "item"))
-			if err == nil && (item.IsDir() || item.Mode().IsRegular()) {
-				items = append(items, entry)
-			}
 		}
 		sort.SliceStable(items, func(i, j int) bool { return items[i].ExpiresAt.After(items[j].ExpiresAt) })
 		w.Header().Set("Content-Type", "application/json")
@@ -204,42 +211,96 @@ func restoreTrashHandler(directory string) http.HandlerFunc {
 			return
 		}
 		entry, err := readTrashEntry(root, r.PathValue("id"))
-		if err != nil || !time.Now().Before(entry.ExpiresAt) {
+		if err != nil {
 			http.Error(w, "Item Trash sudah tidak tersedia atau kedaluwarsa.", 404)
 			return
 		}
-		destination := entry.Path
-		if request.Name != "" {
-			destination = path.Join(path.Dir(destination), request.Name)
-		}
-		base := path.Join(trashDirectory, entry.ID)
-		item := path.Join(base, "item")
-		info, err := root.Lstat(item)
-		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
-			http.Error(w, "Item Trash sudah tidak tersedia.", 404)
+		status, problem := restoreTrashItem(root, entry, request.Name)
+		if problem != "" {
+			http.Error(w, problem, status)
 			return
 		}
-		if err := trashParent(root, destination, true); err != nil {
-			http.Error(w, "Folder asal tidak bisa dipulihkan.", 422)
-			return
-		}
-		if !time.Now().Before(entry.ExpiresAt) {
-			http.Error(w, "Item Trash sudah kedaluwarsa.", 404)
-			return
-		}
-		if err := renameFile(root, item, destination); err != nil {
-			switch {
-			case os.IsExist(err):
-				http.Error(w, "Nama sudah dipakai di folder asal. Pilih nama lain.", 409)
-			case os.IsNotExist(err):
-				http.Error(w, "Item Trash sudah tidak tersedia.", 404)
-			default:
-				http.Error(w, "Item gagal dipulihkan.", 422)
-			}
-			return
-		}
-		_ = root.RemoveAll(base)
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func restoreTrashItem(root *os.Root, entry trashEntry, newName string) (int, string) {
+	if !time.Now().Before(entry.ExpiresAt) {
+		return 404, "Item Trash sudah kedaluwarsa."
+	}
+	destination := entry.Path
+	if newName != "" {
+		destination = path.Join(path.Dir(destination), newName)
+	}
+	base := path.Join(trashDirectory, entry.ID)
+	item := path.Join(base, "item")
+	info, err := root.Lstat(item)
+	if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+		return 404, "Item Trash sudah tidak tersedia."
+	}
+	if err := trashParent(root, destination, true); err != nil {
+		return 422, "Folder asal tidak bisa dipulihkan."
+	}
+	if !time.Now().Before(entry.ExpiresAt) {
+		return 404, "Item Trash sudah kedaluwarsa."
+	}
+	if err := renameFile(root, item, destination); err != nil {
+		switch {
+		case os.IsExist(err):
+			return 409, "Nama sudah dipakai di folder asal. Pilih nama lain."
+		case os.IsNotExist(err):
+			return 404, "Item Trash sudah tidak tersedia."
+		default:
+			return 422, "Item gagal dipulihkan."
+		}
+	}
+	_ = root.RemoveAll(base)
+	return http.StatusNoContent, ""
+}
+
+func restoreAllTrashHandler(directory string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		root, err := os.OpenRoot(directory)
+		if err != nil {
+			http.Error(w, "Downloads tidak tersedia.", 503)
+			return
+		}
+		defer root.Close()
+		directories, err := trashEntries(root)
+		if err != nil {
+			http.Error(w, "Trash tidak tersedia.", 503)
+			return
+		}
+		now := time.Now()
+		var entries []trashEntry
+		for _, directory := range directories {
+			entry, err := readTrashEntry(root, directory.Name())
+			if err == nil && now.Before(entry.ExpiresAt) {
+				entries = append(entries, entry)
+			}
+		}
+		// Restore parent folders before files that may recreate those folders.
+		sort.SliceStable(entries, func(i, j int) bool {
+			left, right := strings.Count(entries[i].Path, "/"), strings.Count(entries[j].Path, "/")
+			if left != right {
+				return left < right
+			}
+			return entries[i].ExpiresAt.After(entries[j].ExpiresAt)
+		})
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		result := actionResult{Completed: []string{}, Failed: map[string]string{}}
+		for _, entry := range entries {
+			if r.Context().Err() != nil {
+				return
+			}
+			if _, problem := restoreTrashItem(root, entry, ""); problem != "" {
+				result.Failed[entry.ID] = problem
+			} else {
+				result.Completed = append(result.Completed, entry.ID)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
 	}
 }
 

@@ -48,7 +48,7 @@ Jika subnet bawaan bentrok, set `PATOOL_TERMINAL_PROXY_SUBNET` ke subnet kosong 
 
 ## Jalankan stack
 
-Prasyarat: Docker Engine, Docker Compose dengan dukungan `gpus`, NVIDIA driver dan NVIDIA Container Toolkit, serta Make. Port dashboard (`PATOOL_PORT`, default 8080) dan port 9000 serta 9001 harus tersedia. Semua listener publik di-bind ke `0.0.0.0`.
+Deployment membutuhkan Docker Engine dan Docker Compose dengan dukungan CDI, driver NVIDIA, NVIDIA Container Toolkit, serta Make. Jalankan `nvidia-ctk cdi list` untuk memastikan `nvidia.com/gpu=all` tersedia. Port dashboard (`PATOOL_PORT`, default 8080) dan port 9000 serta 9001 harus tersedia. Semua listener publik di-bind ke `0.0.0.0`.
 
 ```sh
 cp .env.example .env
@@ -209,17 +209,19 @@ Frontend dibundel ke binary Go; dashboard sendiri tetap satu container/satu port
 
 `GET /api/metrics` menyediakan CPU, GPU, RAM, dan penggunaan filesystem root host sebagai persentase. Data diperbarui setiap 5 detik. CPU dibaca dari delta `/proc/stat`, RAM memakai `MemAvailable`, GPU memakai utilisasi compute `nvidia-smi`, VRAM ditampilkan sebagai terpakai / total (GiB), dan disk mengikuti persentase `df` (ruang terpakai dibanding terpakai + tersedia). Nilai yang tidak tersedia dikembalikan sebagai `null` dan ditampilkan sebagai `—`.
 
-Container menggunakan mount read-only `/proc/stat`, `/proc/meminfo`, dan folder Downloads pada filesystem root untuk statistik host, serta NVIDIA Container Toolkit dengan capability `utility` saja. Tidak membutuhkan Netdata, privileged mode, atau Docker socket.
+Dashboard membaca statistik host dari `/proc/stat`, `/proc/meminfo`, dan filesystem folder Downloads. Docker menyediakan akses GPU melalui NVIDIA CDI agar perangkat tetap tersedia saat systemd dimuat ulang.
 
 ## Files
 
-Panel Files mengelola folder `DOWNLOADS_DIR` (default `.appdata/downloads`) dengan mode Tree / Grid / List. Pilihan mode disimpan di browser. Single-click memilih item, double-click membuka folder, video membuka player, file lain membuka Info, Ctrl/Cmd-click atau checkbox menambah pilihan, Shift-click memilih rentang, Ctrl/Cmd+A memilih item yang terlihat, F2 rename, Delete membuka konfirmasi. Tree memuat subfolder ketika diperluas.
+Panel Files mengelola folder `DOWNLOADS_DIR` (default `.appdata/downloads`) dengan mode Tree / Grid / List / Columns. Pilihan mode disimpan di browser. Single-click memilih item, double-click membuka folder, video membuka player, file lain membuka Info, Ctrl/Cmd-click atau checkbox menambah pilihan, Shift-click memilih rentang, Ctrl/Cmd+A memilih item yang terlihat, F2 rename, Delete membuka konfirmasi. Tree memuat subfolder ketika diperluas.
 
-Klik kanan atau toolbar: Info, Rename, Download, Delete. Rename hanya untuk satu item dan tidak menimpa nama yang sudah ada. Delete memindahkan pilihan beserta isi folder ke Trash setelah konfirmasi. Download multi-item atau folder menghasilkan ZIP (tanpa kompresi ulang video), maksimal 100 pilihan / 10000 entri arsip. File besar mendukung HTTP Range pada download tunggal. Nama, ukuran file, path, dan tanggal tersedia di Info; ukuran folder tidak dihitung rekursif.
+Klik kanan atau toolbar: Info, Rename, Download, Delete. Rename hanya untuk satu item dan tidak menimpa nama yang sudah ada. Delete memindahkan pilihan beserta isi folder ke Trash setelah konfirmasi. Download multi-item atau folder menghasilkan ZIP (tanpa kompresi ulang video), maksimal 100 pilihan / 10000 entri arsip. File besar mendukung HTTP Range pada download tunggal. Nama, ukuran file, path, dan tanggal tersedia di Info; mode Columns menampilkan ukuran file dan total isi folder secara rekursif.
 
 API `GET /api/files`, `GET /api/files/download`, `GET /api/files/archive`, dan `POST /api/files/action`, dan `POST /api/files/upload` membatasi path di Downloads melalui `os.Root`. Rename memakai renameat2 NOREPLACE; operasi tulis menolak request browser lintas origin. Multi-delete melaporkan hasil tiap item sehingga kegagalan sebagian terlihat. Symlink dan file tersembunyi tidak ditampilkan. New Folder membuat folder di lokasi yang sedang dibuka. Rename mendukung file maupun folder. Upload mendukung beberapa file dengan progres per file dan Cancel; setiap file dikirim streaming ke file sementara tersembunyi lalu di-rename secara atomik setelah lengkap. Nama yang bentrok ditolak, tidak menimpa data lama. Upload dibatasi 100 GiB per request (UI mengirim satu file per request); pembatalan menghapus file sementara, sedangkan upload yang sudah selesai tetap tersimpan. Gunakan Cut lalu Paste, atau seret pilihan ke folder tujuan untuk memindahkan file di Downloads.
 
-**Trash** di toolbar Files mengelompokkan item menurut folder asal dan menampilkan jadwal penghapusan. Breadcrumb menavigasi folder asal dan pencarian mencocokkan nama atau path di seluruh Trash. Folder yang dihapus dipulihkan beserta isinya. Pulihkan mengembalikan item ke lokasi asal dan menawarkan nama baru jika ada bentrok. Penyimpanan Trash dan jadwal 72 jam bertahan setelah restart. PaTool membersihkan item kedaluwarsa saat mulai berjalan dan setiap menit, sehingga ruang disk baru bebas setelah pembersihan.
+**Trash** di toolbar Files mengelompokkan item menurut folder asal dan menampilkan jadwal penghapusan. Breadcrumb menavigasi folder asal dan pencarian mencocokkan nama atau path di seluruh Trash. Folder yang dihapus dipulihkan beserta isinya. Pulihkan mengembalikan item ke lokasi asal dan menawarkan nama baru jika ada bentrok. **Restore All** memulihkan seluruh Trash, termasuk item di luar hasil pencarian. Item yang bentrok tetap di Trash. Penyimpanan Trash dan jadwal 72 jam bertahan setelah restart. PaTool membersihkan item kedaluwarsa saat mulai berjalan dan setiap menit, sehingga ruang disk baru bebas setelah pembersihan.
+
+**Cleanup Complete Job** menampilkan pratinjau video asli dan versi antara yang terkait dengan hasil Complete di subfolder Downloads. Setelah dikonfirmasi, video dalam daftar dipindahkan ke Trash. Hasil Complete, subtitle, video lain, dan folder yang dipakai job aktif tetap tersedia. Toolbar menampilkan ukuran seluruh Downloads yang terlihat, ukuran yang bisa di-cleanup, dan ukuran isi Trash.
 
 Container berjalan sebagai `PATOOL_UID`/`PATOOL_GID` dengan mount Downloads read-write, tanpa privileged mode atau Docker socket. Panel file melakukan scroll di dalam area kerjanya, desktop-only.
 

@@ -7,10 +7,9 @@ services:
       dockerfile: deploy/patool/Dockerfile
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     networks: [default, translation, terminal]
     environment:
-      NVIDIA_DRIVER_CAPABILITIES: utility
       PATOOL_PORT: ${PATOOL_PORT:-}
       DOWNLOADS_DIR: ${DOWNLOADS_DIR:-}
       BROWSER_APPARMOR_PROFILE: ${BROWSER_APPARMOR_PROFILE:-}
@@ -68,7 +67,7 @@ services:
     image: ${WHISPER_IMAGE:-onerahmet/openai-whisper-asr-webservice@sha256:6b9c9a0977b9558a17935cbc25a37606dc6035b1e9172b99be06e57b0125a616}
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     ports:
       - "0.0.0.0:9000:9000"
     environment:
@@ -87,7 +86,7 @@ services:
     image: ghcr.io/ggml-org/llama.cpp@sha256:748b8561f64c23e7314af553d51d072831822e4856c75abac3647e5988fdb366
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     networks: [translation]
     command:
       - --model
@@ -136,9 +135,8 @@ services:
         PATOOL_GID: ${PATOOL_GID:-1000}
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     environment:
-      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
       PORT: "3000"
       DATABASE: /app/db/sqlite.db
       MAX_CONCURRENT_TASKS: "1"
@@ -164,9 +162,8 @@ services:
         PATOOL_GID: ${PATOOL_GID:-1000}
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     environment:
-      NVIDIA_DRIVER_CAPABILITIES: all
       KUKKIRI_WEIGHTS: /weights
       KUKKIRI_LOW_RAM: "1"
       KUKKIRI_LOG_DIR: /data/logs
@@ -193,9 +190,8 @@ services:
         CODEFORMER_REVISION: ${CODEFORMER_REVISION:-b33cc7d639d6545bfcccc7e0bc6ae51f24e79c2b}
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     environment:
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility
       HOME: /data
     volumes:
       - ${RESTORE_DATA_DIR:-../.appdata/restore}:/data
@@ -218,12 +214,11 @@ services:
       args: *kiyo-runtime-args
     profiles: [tools]
     entrypoint: ["flock", "-n", "/gpu-lock/restoration.lock", "kukkiri"]
-    gpus: all
+    devices: [nvidia.com/gpu=all]
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     environment:
       PATOOL_UID: ${PATOOL_UID:-1000}
       PATOOL_GID: ${PATOOL_GID:-1000}
-      NVIDIA_DRIVER_CAPABILITIES: all
       KUKKIRI_WEIGHTS: /weights
       KUKKIRI_LOG_DIR: /data/logs
       HOME: /data

@@ -11,6 +11,56 @@ import (
 	"time"
 )
 
+func TestRestoreAllTrash(t *testing.T) {
+	directory := t.TempDir()
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := root.Mkdir("folder", 0755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, name := range []string{"folder/clip.mkv", "conflict.mp4", "expired.mp4", "folder"} {
+		if name != "folder" {
+			if err := root.WriteFile(name, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		trashedAt := now
+		if name == "expired.mp4" {
+			trashedAt = now.Add(-trashRetention - time.Hour)
+		}
+		if err := moveToTrash(root, name, trashedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := root.WriteFile("conflict.mp4", []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	restoreAllTrashHandler(directory)(w, httptest.NewRequest("POST", "/api/files/trash/restore-all", nil))
+	var result actionResult
+	if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != 200 || err != nil || len(result.Completed) != 2 || len(result.Failed) != 1 {
+		t.Fatal(w.Code, w.Body.String(), err)
+	}
+	for name, want := range map[string]string{"folder/clip.mkv": "original", "conflict.mp4": "replacement"} {
+		if data, err := root.ReadFile(name); err != nil || string(data) != want {
+			t.Fatal(name, string(data), err)
+		}
+	}
+	if _, err := root.Lstat("expired.mp4"); !os.IsNotExist(err) {
+		t.Fatal("expired file restored", err)
+	}
+	w = httptest.NewRecorder()
+	listTrashHandler(directory)(w, httptest.NewRequest("GET", "/api/files/trash", nil))
+	var remaining []trashEntry
+	if err := json.Unmarshal(w.Body.Bytes(), &remaining); err != nil || len(remaining) != 1 || remaining[0].Path != "conflict.mp4" {
+		t.Fatal(w.Body.String(), err)
+	}
+}
+
 func TestTrashDeleteAndRestore(t *testing.T) {
 	directory := t.TempDir()
 	root, err := os.OpenRoot(directory)
