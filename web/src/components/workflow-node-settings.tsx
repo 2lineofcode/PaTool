@@ -98,7 +98,7 @@ export function WorkflowNodeSettings({ node, onChange, disabled }: {
     </>}
     {node.kind === 'kiyo' && <>
       <label>Model<select value={settings.model} disabled={disabled} onChange={event => change({ model: event.target.value })}>
-        <option value="kiyo-ltx-v1">Kiyo LTX v1</option><option value="kiyo-v4">Kiyo v4</option>
+        <option value="kiyo-ltx-v1.2">Kiyo LTX v1.2</option><option value="kiyo-ltx-v1">Kiyo LTX v1</option><option value="kiyo-v4">Kiyo v4</option>
       </select></label>
       <label>Sensitivitas<select value={settings.sensitivity} disabled={disabled} onChange={event => change({ sensitivity: event.target.value })}>
         <option value="low">Rendah</option><option value="normal">Normal</option><option value="high">Tinggi</option>

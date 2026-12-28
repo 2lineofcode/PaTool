@@ -1,4 +1,4 @@
-FROM ghcr.io/welovemedia/ffmate@sha256:bb30c0ab565673f2e8dd6d07cbc43987310ad5ba371047f47ec6b593aa7e4ff8 AS upstream
+FROM ghcr.io/welovemedia/ffmate@sha256:b06b560957e60370518a742d8f038522cffb7c99a20febaa57df70822d33bdbd AS upstream
 
 # Upstream's Alpine FFmpeg has no NVENC; use a glibc runtime for NVIDIA drivers.
 FROM debian:trixie-slim

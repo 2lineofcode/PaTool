@@ -1,16 +1,14 @@
 import { LoadingSkeleton, Skeleton } from '@/components/ui/skeleton'
 import { useEffect, useRef, useState } from 'react'
-import videojs from 'video.js'
-import type Player from 'video.js/dist/types/player'
-import 'video.js/dist/video-js.css'
+import { Video, VideoPlayer, CompatVideoSkin } from '@videojs/react/video'
+import '@videojs/react/video/compat-skin.css'
 import { Button } from '@/components/ui/button'
-import { subtitleToVtt, videoType } from '@/lib/subtitles'
+import { subtitleToVtt } from '@/lib/subtitles'
 
 type Subtitle = { name: string; path: string; size: number }
 export function VideoPreview({ path }: { path: string }) {
-  const container = useRef<HTMLDivElement>(null)
-  const player = useRef<Player | null>(null)
-  const remoteTrack = useRef<ReturnType<Player['addRemoteTextTrack']> | null>(null)
+  const player = useRef<HTMLVideoElement>(null)
+  const remoteTrack = useRef<HTMLTrackElement | null>(null)
   const subtitleInput = useRef<HTMLInputElement>(null)
   const blob = useRef<string | null>(null)
   const loadRequest = useRef<AbortController | null>(null)
@@ -22,18 +20,9 @@ export function VideoPreview({ path }: { path: string }) {
   const [choice, setChoice] = useState('')
   const [loading, setLoading] = useState(false)
   useEffect(() => {
-    const element = document.createElement('video-js')
-    element.classList.add('vjs-big-play-centered')
-    container.current!.appendChild(element)
-    const instance = videojs(element, { controls: true, fluid: true, aspectRatio: '16:9', preload: 'metadata', playbackRates: [0.5, 1, 1.25, 1.5, 2], html5: { nativeTextTracks: false }, sources: [{ src: `/api/files/stream?${new URLSearchParams({ path })}`, type: videoType(path)! }] })
-    player.current = instance
-    instance.on('loadedmetadata', () => setLoadedVideo(path))
-    instance.on('error', () => {
-      setLoadedVideo(path)
-      setError('Video tidak bisa diputar. Codec file mungkin tidak didukung browser.')
-    })
     return () => {
-      loadRequest.current?.abort(); instance.dispose(); player.current = null; remoteTrack.current = null
+      loadRequest.current?.abort()
+      remoteTrack.current = null
       if (blob.current) { URL.revokeObjectURL(blob.current); blob.current = null }
     }
   }, [path])
@@ -49,11 +38,8 @@ export function VideoPreview({ path }: { path: string }) {
     return () => controller.abort()
   }, [path])
   function clearSubtitle() {
-    const instance = player.current
-    if (instance) {
-      if (remoteTrack.current) instance.removeRemoteTextTrack(remoteTrack.current)
-      remoteTrack.current = null
-    }
+    remoteTrack.current?.remove()
+    remoteTrack.current = null
     if (blob.current) { URL.revokeObjectURL(blob.current); blob.current = null }
   }
   function attach(text: string, name: string) {
@@ -61,12 +47,12 @@ export function VideoPreview({ path }: { path: string }) {
     const vtt = subtitleToVtt(text)
     clearSubtitle()
     blob.current = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }))
-    const instance = player.current
-    if (!instance) return
-    const track = instance.addRemoteTextTrack({ kind: 'subtitles', label: name, srclang: 'und', src: blob.current, default: true }, false) as ReturnType<Player['addRemoteTextTrack']> & { track: TextTrack }
+    const track = document.createElement('track')
+    Object.assign(track, { kind: 'subtitles', label: name, srclang: 'und', src: blob.current, default: true })
     remoteTrack.current = track
-    track.addEventListener('load', () => { if (!instance.isDisposed()) track.track.mode = 'showing' })
-    track.addEventListener('error', () => setError('Subtitle tidak bisa dibaca. Periksa format SRT/VTT.'))
+    track.addEventListener('load', () => { if (track.isConnected) track.track.mode = 'showing' })
+    track.addEventListener('error', () => { if (track.isConnected) setError('Subtitle tidak bisa dibaca. Periksa format SRT/VTT.') })
+    player.current.appendChild(track)
     track.track.mode = 'showing'
     setLabel(name); setError('')
   }
@@ -95,7 +81,13 @@ export function VideoPreview({ path }: { path: string }) {
   }
   return <div className="video-preview">
     <div className="relative aspect-video">
-      <div ref={container} data-vjs-player />
+      <VideoPlayer key={path}>
+        <CompatVideoSkin>
+          <Video ref={player} preload="metadata" src={`/api/files/stream?${new URLSearchParams({ path })}`}
+            onLoadedMetadata={() => setLoadedVideo(path)}
+            onError={() => { setLoadedVideo(path); setError('Video tidak bisa diputar. Codec file mungkin tidak didukung browser.') }} />
+        </CompatVideoSkin>
+      </VideoPlayer>
       {loadedVideo !== path && <LoadingSkeleton label="Memuat video…" className="pointer-events-none absolute inset-0">
         <Skeleton className="size-full" />
       </LoadingSkeleton>}

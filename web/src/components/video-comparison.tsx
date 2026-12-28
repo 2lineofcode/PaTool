@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
-import videojs from 'video.js'
-import type Player from 'video.js/dist/types/player'
-import 'video.js/dist/video-js.css'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { videoType } from '@/lib/subtitles'
 import { comparisonDuration, comparisonSeek } from '@/lib/video-comparison'
 import { mediaDuration } from '@/lib/media-metadata'
 
@@ -28,12 +24,16 @@ function ComparisonPlayer({ input, output, start = 0, duration, fileNames }: Pro
     let disposed = false, wanted = false, pending = false, initialized = false, failed = false, windowLength = 0
     const paths = [input, output], containers = [left.current!, right.current!]
     const players = containers.map((container, index) => {
-      const element = document.createElement('video-js'); container.appendChild(element)
-      return videojs(element, { controls: false, fluid: true, aspectRatio: '16:9', preload: 'auto', muted: index === 0, sources: [{ src: stream(paths[index]), type: videoType(paths[index]) ?? 'video/mp4' }] })
+      const video = document.createElement('video')
+      video.muted = index === 0
+      video.preload = 'auto'
+      video.src = stream(paths[index])
+      container.appendChild(video)
+      return video
     })
-    const source = players[0], result = players[1], blocked = new Set<Player>()
+    const source = players[0], result = players[1], blocked = new Set<HTMLVideoElement>()
     const pause = () => players.forEach(player => player.pause())
-    const available = () => initialized && !failed && !blocked.size && players.every(player => player.readyState() >= 3 && !player.seeking())
+    const available = () => initialized && !failed && !blocked.size && players.every(player => player.readyState >= 3 && !player.seeking)
     function fail(message: string) {
       if (disposed) return
       failed = true; wanted = false; pause(); setPlaying(false); setWaiting(false); setReady(false); setError(message)
@@ -49,51 +49,50 @@ function ComparisonPlayer({ input, output, start = 0, duration, fileNames }: Pro
         pending = false
         if (disposed) return
         if (!wanted) pause()
-        else if (available() && players.some(player => player.paused())) resume()
+        else if (available() && players.some(player => player.paused)) resume()
       })
     }
     function stop() { wanted = false; pause(); setPlaying(false); setWaiting(false) }
     function seek(value: number) {
       if (!initialized || failed) return
       const target = comparisonSeek(value, windowLength)
-      pause(); source.currentTime(start + target); result.currentTime(target); setTime(target)
+      pause(); source.currentTime = start + target; result.currentTime = target; setTime(target)
       if (target >= windowLength) stop()
       else if (wanted) resume()
     }
     function initialize() {
-      if (initialized || failed || !players.every(player => player.readyState() >= 1)) return
-      // Video.js may not have cached duration during loadedmetadata yet.
-      windowLength = comparisonDuration(source.el().querySelector('video')?.duration ?? 0, result.el().querySelector('video')?.duration ?? 0, start, duration)
+      if (initialized || failed || !players.every(player => player.readyState >= 1)) return
+      windowLength = comparisonDuration(source.duration, result.duration, start, duration)
       if (!windowLength) { fail('Durasi kedua video tidak bisa dibandingkan.'); return }
       initialized = true; setLength(windowLength); setReady(true)
-      source.currentTime(start); result.currentTime(0)
+      source.currentTime = start; result.currentTime = 0
     }
     players.forEach((player, index) => {
-      player.on('loadedmetadata', initialize)
-      player.on('error', () => fail(`Video ${index === 0 ? leftName : rightName} tidak bisa dibuka. File mungkin tidak tersedia atau codec tidak didukung browser.`))
-      player.on('waiting', () => { blocked.add(player); if (wanted) { pause(); setWaiting(true) } })
-      player.on('seeking', () => { if (wanted) { pause(); setWaiting(true) } })
+      player.addEventListener('loadedmetadata', initialize)
+      player.addEventListener('error', () => fail(`Video ${index === 0 ? leftName : rightName} tidak bisa dibuka. File mungkin tidak tersedia atau codec tidak didukung browser.`))
+      player.addEventListener('waiting', () => { blocked.add(player); if (wanted) { pause(); setWaiting(true) } })
+      player.addEventListener('seeking', () => { if (wanted) { pause(); setWaiting(true) } })
       const continuePlayback = () => { blocked.delete(player); if (wanted) resume() }
-      player.on('canplay', continuePlayback); player.on('seeked', continuePlayback)
-      player.on('ended', stop)
+      player.addEventListener('canplay', continuePlayback); player.addEventListener('seeked', continuePlayback)
+      player.addEventListener('ended', stop)
     })
-    result.on('timeupdate', () => {
+    result.addEventListener('timeupdate', () => {
       if (!initialized || disposed) return
-      const current = comparisonSeek(result.currentTime() ?? 0, windowLength); setTime(current)
+      const current = comparisonSeek(result.currentTime, windowLength); setTime(current)
       if (wanted && current >= windowLength - .025) { stop(); return }
-      if (wanted && !players.some(player => player.seeking()) && Math.abs((source.currentTime() ?? 0) - (start + current)) > .25) source.currentTime(start + current)
+      if (wanted && !players.some(player => player.seeking) && Math.abs(source.currentTime - (start + current)) > .25) source.currentTime = start + current
     })
     controls.current = {
       toggle: () => {
         if (!initialized || failed) return
         if (wanted) { stop(); return }
-        if ((result.currentTime() ?? 0) >= windowLength - .025) seek(0)
+        if (result.currentTime >= windowLength - .025) seek(0)
         wanted = true; setPlaying(true); resume()
       },
       seek,
-      audio: side => { source.muted(side !== 'source'); result.muted(side !== 'result') },
+      audio: side => { source.muted = side !== 'source'; result.muted = side !== 'result' },
     }
-    return () => { disposed = true; wanted = false; controls.current = null; players.forEach(player => player.dispose()) }
+    return () => { disposed = true; wanted = false; controls.current = null; players.forEach(player => { player.remove(); player.removeAttribute('src'); player.load() }) }
   }, [input, output, start, duration, leftName, rightName])
   const loading = !ready && !error
   return <>

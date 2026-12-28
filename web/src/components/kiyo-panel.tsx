@@ -39,7 +39,7 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
   const [photo, setPhoto] = useState(() => new URLSearchParams(location.search).get('photo') ?? '')
   const [fidelity, setFidelity] = useStoredPreference('patool-codeformer-fidelity', 0.5)
   const [sampleStart, setSampleStart] = useStoredPreference('patool-kiyo-sample-start', 0)
-  const [model, setModel] = useStoredPreference('patool-kiyo-model', 'kiyo-ltx-v1')
+  const [model, setModel] = useStoredPreference<string>('patool-kiyo-model', 'kiyo-ltx-v1.2', value => value === 'kiyo-v4' ? 'kiyo-v4' : 'kiyo-ltx-v1.2')
   const [sensitivity, setSensitivity] = useStoredPreference('patool-kiyo-sensitivity', 'high')
   const [max1080, setMax1080] = useStoredPreference('patool-kiyo-max1080', true)
   const [skipCheck, setSkipCheck] = useStoredPreference('patool-kiyo-skip-check', true)
@@ -111,7 +111,7 @@ export function KiyoPanel({ restore = false, workerOnline, queueEnabled = restor
         <input id="codeformer-fidelity" type="range" min={0} max={1} step={0.05} value={fidelity} disabled={busy} onChange={event => setFidelity(event.target.valueAsNumber)} />
         <p className="compress-hint">Nilai lebih tinggi lebih menjaga ciri wajah asli. Hasil disimpan sebagai PNG pada resolusi asli.</p>
       </> : <>
-      <label htmlFor="kiyo-model">Model</label><select id="kiyo-model" value={model} disabled={busy} onChange={event => setModel(event.target.value)}><option value="kiyo-v4">Kiyo v4 · Cepat</option><option value="kiyo-ltx-v1">Kiyo LTX v1 · Detail</option></select>
+      <label htmlFor="kiyo-model">Model</label><select id="kiyo-model" value={model} disabled={busy} onChange={event => setModel(event.target.value)}><option value="kiyo-v4">Kiyo v4 · Cepat</option><option value="kiyo-ltx-v1.2">Kiyo LTX v1.2 · Detail</option></select>
       <label htmlFor="kiyo-sensitivity">Sensitivitas</label><select id="kiyo-sensitivity" value={sensitivity} disabled={busy} onChange={event => setSensitivity(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select>
       <label className="kiyo-limit"><input type="checkbox" checked={max1080} disabled={busy} onChange={event => setMax1080(event.target.checked)} /> Batasi output ke 1080p</label>
       <label className="kiyo-limit"><input type="checkbox" checked={skipCheck} disabled={busy} onChange={event => setSkipCheck(event.target.checked)} /> Lewati pemeriksaan awal</label>

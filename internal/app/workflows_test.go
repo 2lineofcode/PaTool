@@ -555,7 +555,7 @@ func TestWorkflowDispatchInterrupted(t *testing.T) {
 	definition := workflowDefinition{Name: "Dispatch",
 		Nodes: []workflowNode{
 			{ID: "source", Kind: "input", Settings: workflowSettings{Path: "clip.mp4"}},
-			{ID: "kiyo", Kind: "kiyo", Settings: workflowSettings{Model: "kiyo-ltx-v1", Sensitivity: "high"}},
+			{ID: "kiyo", Kind: "kiyo", Settings: workflowSettings{Model: "kiyo-ltx-v1.2", Sensitivity: "high"}},
 			{ID: "sink", Kind: "sink", Settings: workflowSettings{Folder: "."}},
 		},
 		Edges: []workflowEdge{{"source", "kiyo", "video"}, {"kiyo", "sink", "video"}},

@@ -194,7 +194,7 @@ func (s workflowSettings) validate(kind string) error {
 			return fmt.Errorf("Pilih video di Input Source.")
 		}
 	case "kiyo":
-		if (s.Model != "kiyo-ltx-v1" && s.Model != "kiyo-v4") ||
+		if (!isKiyoLTX(s.Model) && s.Model != "kiyo-v4") ||
 			(s.Sensitivity != "low" && s.Sensitivity != "normal" && s.Sensitivity != "high") {
 			return fmt.Errorf("Model atau sensitivitas Kiyo tidak valid.")
 		}

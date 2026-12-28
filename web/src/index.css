@@ -359,8 +359,7 @@ h2 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -.02em; min-w
 .text-dialog > h2 { padding-right: 32px; overflow-wrap: anywhere; }
 .file-text-preview { max-height: min(65svh, calc(100svh - 220px)); overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .video-preview { margin-top: 16px; }
-.video-preview .video-js { width: 100%; background: var(--video-surface); }
-.video-preview .vjs-tech { object-fit: contain; }
+.video-preview video { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--video-surface); }
 .subtitle-toolbar { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .subtitle-toolbar label { flex-shrink: 0; }
 .subtitle-toolbar select { flex: 1; min-width: 0; }
@@ -499,8 +498,7 @@ select option, select optgroup { background: var(--popover); color: var(--popove
 .comparison-dialog { width: min(1360px, calc(100% - 64px)); }
 .comparison-screens { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .comparison-screens h3 { font-size: 13px; font-weight: 500; margin-bottom: 8px; }
-.comparison-screens .video-js { width: 100%; background: #000; }
-.comparison-screens .vjs-tech { object-fit: contain; }
+.comparison-screens video { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; }
 .comparison-controls { display: flex; align-items: center; gap: 12px; margin-top: 16px; font-size: 13px; }
 .comparison-time { font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
 .comparison-controls label { margin-left: auto; }

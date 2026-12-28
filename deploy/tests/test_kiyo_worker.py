@@ -64,11 +64,11 @@ if source!=b'skip':Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'result f
         self.fail('Worker did not start')
 
     def test_validated_fixed_argv_output_source_and_persistent_history(self):
-        for model in ['kiyo-v4', 'kiyo-ltx-v1']:
+        for model in ['kiyo-v4', 'kiyo-ltx-v1.2']:
             self.worker.create({'path': self.source.name, 'model': model})
             job = self.wait()
             self.assertEqual(job['status'], 'done', job)
-            task = 'ltx' if model == 'kiyo-ltx-v1' else 'kiyo'
+            task = 'ltx' if model == 'kiyo-ltx-v1.2' else 'kiyo'
             self.assertEqual(job['output'], f'{self.source.stem}-{task}.mp4')
             self.assertEqual(self.source.read_bytes(), b'original source')
             self.assertEqual((self.root / job['output']).read_bytes(), b'result fixture')

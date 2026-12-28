@@ -54,7 +54,7 @@ export type WorkflowRun = {
 export type WorkflowRecord = { id: string; version: number; definition: WorkflowDefinition; run?: WorkflowRun }
 
 export const defaultWorkflowSettings: Record<WorkflowKind, WorkflowSettings> = {
-  input: {}, kiyo: { model: 'kiyo-ltx-v1', sensitivity: 'high', max1080: true, skipCheck: true },
+  input: {}, kiyo: { model: 'kiyo-ltx-v1.2', sensitivity: 'high', max1080: true, skipCheck: true },
   compress: { compression: builtinCompressionPresets[1].options },
   subtitle: { language: 'ja', mode: 'id' }, mux: { overwriteCompress: true }, sink: { folder: '.' },
 }

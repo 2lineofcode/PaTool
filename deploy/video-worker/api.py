@@ -54,7 +54,7 @@ def settings(payload):
     skip_check = payload.get('skipCheck', False)
     if type(skip_check) is not bool:
         raise ValueError('Opsi pemeriksaan awal tidak valid.')
-    if model not in ('kiyo-v4', 'kiyo-ltx-v1', 'codeformer') or sensitivity not in ('normal', 'low', 'high') or type(limit) is not bool:
+    if model not in ('kiyo-v4', 'kiyo-ltx-v1.2', 'kiyo-ltx-v1', 'codeformer') or sensitivity not in ('normal', 'low', 'high') or type(limit) is not bool:
         raise ValueError('Model atau opsi restorasi tidak valid.')
     if model == 'codeformer':
         fidelity = payload.get('fidelity')
@@ -66,7 +66,7 @@ def settings(payload):
 
 
 def output_task(model, sample):
-    task = {'kiyo-ltx-v1': 'ltx', 'kiyo-v4': 'kiyo', 'codeformer': 'codeformer'}[model]
+    task = {'kiyo-ltx-v1.2': 'ltx', 'kiyo-ltx-v1': 'ltx', 'kiyo-v4': 'kiyo', 'codeformer': 'codeformer'}[model]
     return 'sample-' + task if sample else task
 
 

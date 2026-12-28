@@ -75,7 +75,7 @@ func videoJobsHandler(engine, upstream string, history *jobHistory) http.Handler
 				if photo {
 					validFormat = ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp"
 				}
-				if !validFilePath(input.Path) || !validFormat || (!photo && input.Model != "kiyo-v4" && input.Model != "kiyo-ltx-v1") || (input.Sensitivity != "normal" && input.Sensitivity != "low" && input.Sensitivity != "high") {
+				if !validFilePath(input.Path) || !validFormat || (!photo && input.Model != "kiyo-v4" && !isKiyoLTX(input.Model)) || (input.Sensitivity != "normal" && input.Sensitivity != "low" && input.Sensitivity != "high") {
 					http.Error(w, "File, model, atau opsi restorasi tidak valid.", 400)
 					return
 				}
@@ -208,4 +208,8 @@ func archiveVideoJobs(ctx context.Context, history *jobHistory, upstream string,
 		}
 	}
 	return failures
+}
+
+func isKiyoLTX(model string) bool {
+	return model == "kiyo-ltx-v1.2" || model == "kiyo-ltx-v1"
 }

@@ -27,7 +27,7 @@ class PrepareTests(unittest.TestCase):
         plan = subprocess.check_output(['make','-n','prepare','ENV_FILE=.env.example'], cwd=ROOT).decode()
         for stage in ['--profile tools pull --ignore-buildable', 'build --pull',
                       'deploy/models/whisper.py', 'sh deploy/models/translate.sh',
-                      'download-weights --model kiyo-v4', 'download-weights --model kiyo-ltx-v1']:
+                      'download-weights --model kiyo-v4', 'download-weights --model kiyo-ltx-v1', 'download-weights --model kiyo-ltx-v1.2']:
             self.assertIn(stage, plan)
         self.assertNotIn(' up ', plan)
         self.assertNotRegex(plan, r'\sdown(?:\s|$)')

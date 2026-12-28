@@ -37,6 +37,7 @@ prepare: config appdata
 	$(COMPOSE) run --rm --no-deps -T --user 0:0 --entrypoint sh kiyo -c 'mkdir -p /weights /data && chown "$${PATOOL_UID}:$${PATOOL_GID}" /weights /data'
 	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-v4
 	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-ltx-v1
+	$(COMPOSE) run --rm --no-deps -T kiyo download-weights --model kiyo-ltx-v1.2
 
 build:
 	$(COMPOSE) build $(SERVICE)

@@ -63,7 +63,7 @@ func readFileProgress(ctx context.Context, history *jobHistory) fileProgressEvid
 			}
 			switch engine {
 			case "kiyo":
-				if job.Model == "kiyo-ltx-v1" {
+				if isKiyoLTX(job.Model) {
 					e.ltx[job.Output] = job.Input
 				}
 			case "compress":

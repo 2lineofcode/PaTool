@@ -20,7 +20,7 @@ func TestKiyoOutputConflictReachesClient(t *testing.T) {
 	}))
 	defer upstream.Close()
 	response := httptest.NewRecorder()
-	kiyoHandler(upstream.URL)(response, httptest.NewRequest("POST", "/api/kiyo", strings.NewReader(`{"path":"movie.mp4","model":"kiyo-ltx-v1","outputPolicy":"ask","sampleStart":0,"skipCheck":true}`)))
+	kiyoHandler(upstream.URL)(response, httptest.NewRequest("POST", "/api/kiyo", strings.NewReader(`{"path":"movie.mp4","model":"kiyo-ltx-v1.2","outputPolicy":"ask","sampleStart":0,"skipCheck":true}`)))
 	var conflict outputConflict
 	if response.Code != 409 || json.Unmarshal(response.Body.Bytes(), &conflict) != nil || conflict.Path != "movie-ltx.mp4" || !conflict.CanOverwrite {
 		t.Fatal(response.Code, response.Body.String())

@@ -83,7 +83,7 @@ services:
     dns: [1.1.1.1, 8.8.8.8]
 
   translate:
-    image: ghcr.io/ggml-org/llama.cpp@sha256:748b8561f64c23e7314af553d51d072831822e4856c75abac3647e5988fdb366
+    image: ghcr.io/ggml-org/llama.cpp@sha256:10d74142ccd8580406e68b1da47d449abec619627e80fb1cce10fc75734fdc3a
     restart: unless-stopped
     user: "${PATOOL_UID:-1000}:${PATOOL_GID:-1000}"
     devices: [nvidia.com/gpu=all]

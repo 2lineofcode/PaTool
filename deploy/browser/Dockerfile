@@ -1,4 +1,4 @@
-FROM jlesage/chromium@sha256:c7127ffbbaf1e364d227a9bd08a1227cb9c3e36d3b21fd04209eab3dda1bf33c
+FROM jlesage/chromium@sha256:ac146d357ab761ff801831ce5355b99f828e1b361cded896c726d3425b78c4fc
 COPY bridge.js /opt/noVNC/app/patool-bridge.js
 RUN sed -i 's|</body>|<script type="module" src="app/patool-bridge.js"></script></body>|' /opt/noVNC/index.html
 
